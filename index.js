@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Host half of @restregular/dsh-syntax-highlight.
  *
  * The Host declares the Config descriptor (top-level `customRules` marked
