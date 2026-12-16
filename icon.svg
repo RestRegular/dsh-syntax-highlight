@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <!-- angle brackets with a highlighted Rio token bar -->
+  <path d="M12.6 10.5 6 18l6.6 7.5" fill="none" stroke="#6741d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M23.4 10.5 30 18l-6.6 7.5" fill="none" stroke="#6741d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="15.2" y="9" width="3" height="18" rx="1.5" transform="rotate(18 16.7 18)" fill="#d6336c"/>
+</svg>

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Rio syntax highlight",
+    "description": "Adds syntax highlighting for Rio source files (.rio) in the file browser and lets you define custom highlight rules.",
+    "detail": "docs/DETAIL.md"
+  }
+}

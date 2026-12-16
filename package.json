@@ -1,0 +1,65 @@
+﻿{
+    "name":  "@restregular/dsh-syntax-highlight",
+    "version":  "0.1.0",
+    "description":  "Extend DSH file-browser syntax highlighting with the Rio language (.rio): a dedicated document preview and a data-driven tokenizer with configurable custom rules.",
+    "icon":  "./icon.svg",
+    "type":  "module",
+    "main":  "index.js",
+    "exports":  {
+                    ".":  "./index.js",
+                    "./client":  "./client.js",
+                    "./locale/*.json":  "./locale/*.json",
+                    "./icon":  "./icon.svg",
+                    "./cordis.patch.yml":  "./cordis.patch.yml",
+                    "./package.json":  "./package.json"
+                },
+    "files":  [
+                  "index.js",
+                  "client.js",
+                  "cordis.patch.yml",
+                  "locale/*.json",
+                  "docs",
+                  "icon.svg",
+                  "README.md",
+                  "LICENSE"
+              ],
+    "engines":  {
+                    "dsh":  "^0.2.3-alpha.3",
+                    "node":  "\u003e=22.13.0"
+                },
+    "dsh":  {
+                "bundle":  {
+                               "patch":  "./cordis.patch.yml"
+                           },
+                "client":  {
+                               "platform":  "web",
+                               "immediately":  true,
+                               "inject":  [
+                                              "@deepseek-ai/dsh-client-ui-sidebar-documentpreview"
+                                          ]
+                           }
+            },
+    "repository":  {
+                       "type":  "git",
+                       "url":  "git+https://github.com/RestRegular/dsh-syntax-highlight.git"
+                   },
+    "homepage":  "https://github.com/RestRegular/dsh-syntax-highlight#readme",
+    "bugs":  {
+                 "url":  "https://github.com/RestRegular/dsh-syntax-highlight/issues"
+             },
+    "keywords":  [
+                     "dsh-plugin",
+                     "deepseek-harness",
+                     "deepseek",
+                     "syntax-highlight",
+                     "rio",
+                     "rcc",
+                     "code-preview"
+                 ],
+    "publishConfig":  {
+                          "access":  "public",
+                          "registry":  "https://registry.npmjs.org/"
+                      },
+    "license":  "MIT",
+    "author":  "RestRegular"
+}
