@@ -451,8 +451,9 @@ window.__ModuleLoader__.load({
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
         h('path', Object.assign({}, line, { d: 'M8.4 7 4 12l4.4 5' })),
         h('path', Object.assign({}, line, { d: 'M15.6 7 20 12l-4.4 5' })),
-        h('rect', Object.assign({}, line, {
-          x: 10.13, y: 6.6, width: 2, height: 12, rx: 1,
+        // A single stroked line (not a stroked rect) so its weight matches the brackets.
+        h('path', Object.assign({}, line, {
+          d: 'M11.13 6.6V18.6',
           transform: 'rotate(18 11.13 12.6)',
         }))
       )
