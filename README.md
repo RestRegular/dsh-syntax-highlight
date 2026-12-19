@@ -22,7 +22,7 @@ Click the **Syntax highlight** entry (highlighter-pen icon) in the **left sideba
 - **Style** — per-token CSS colors, or a Shiki / GitHub / Monokai / Dracula palette.
 - **Preview** — type sample code and see the current rules and colors.
 
-Use **New / Duplicate / Delete / Save language** in the list, plus **Import / Export / Reset** in the header. UI edits are saved to the browser profile and apply to open previews without a reload.
+Use **New / Duplicate / Delete / Save language** in the list, plus **Import / Export / Reset** in the header. Drag the divider between the language list and the editor to resize the list (minimum width fits all three action buttons on one row). The UI follows the host language (English / Chinese) and switches live. The **Preview** tab pre-fills language-specific sample code and gives you a styled, multi-line code editor. UI edits are saved to the browser profile and apply to open previews without a reload.
 
 ## Adding a language via an Agent
 

@@ -261,6 +261,13 @@ window.__ModuleLoader__.load({
     const STORAGE_KEY = 'dsh-syntax-highlight/languages/v1'
     const listeners = new Set()
     let languages = freshPresets()
+    // Bound translator, assigned in apply(); reads the active locale at call
+    // time so a host language switch changes the UI without re-registration.
+    let translate = (key, vars) => {
+      let s = String(key)
+      if (vars) for (const k of Object.keys(vars)) s = s.replace(new RegExp('\\{' + k + '\\}', 'g'), String(vars[k]))
+      return s
+    }
 
     function readStorage() {
       try {
@@ -328,10 +335,16 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.dsh-sh-tab:hover{color:var(--dsw-alias-label-primary)}}
 .dsh-sh-tab.active{color:var(--dsw-alias-label-primary);border-bottom-color:var(--dsw-alias-state-business-primary)}
 .dsh-sh-tab:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
-.dsh-sh-body{display:grid;grid-template-columns:220px 1fr;gap:12px;flex:1 1 auto;min-height:0}
-.dsh-sh-langlist{align-self:start}
+.dsh-sh-body{display:grid;grid-template-columns:var(--dsh-sh-list-width,260px) 4px minmax(0,1fr);gap:0;flex:1 1 auto;min-height:0}
+.dsh-sh-langlist{align-self:start;min-width:200px}
+.dsh-sh-resizer{cursor:col-resize;background:var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover));border-radius:2px;margin:0 6px;touch-action:none}
+@media (hover:hover){.dsh-sh-resizer:hover{background:var(--dsw-alias-state-business-primary)}}
+.dsh-sh-langactions{display:flex;gap:4px;flex-wrap:nowrap;margin-top:8px}
+.dsh-sh-langactions .dsh-sh-btn{flex:1 1 0;min-width:0;padding:0 6px;white-space:nowrap}
 .dsh-sh-tabpanel{min-width:0}
-@media (max-width:720px){.dsh-sh-body{grid-template-columns:1fr}}
+.dsh-sh-sample{box-sizing:border-box;width:100%;min-height:150px;resize:vertical;padding:10px 12px;margin-bottom:8px;border:1px solid var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg);color:var(--dsw-alias-label-primary);font:var(--dsw-font-markdown-code-block);tab-size:2;white-space:pre;overflow:auto}
+.dsh-sh-sample:focus{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:0}
+@media (max-width:720px){.dsh-sh-body{grid-template-columns:1fr}.dsh-sh-resizer{display:none}}
 .dsh-sh-rulegrid{display:grid;grid-template-columns:1fr 110px 2fr 70px 26px;gap:6px;align-items:center}
 .dsh-sh-swatches{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
 .dsh-sh-swatch{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-secondary)}
@@ -378,6 +391,16 @@ window.__ModuleLoader__.load({
       const [, force] = useState(0)
       useEffect(() => subscribe(() => force(n => n + 1)), [])
       return getLanguages()
+    }
+
+    /** Re-render when the host locale changes; `translate` reads the active language. */
+    function useLocaleTick() {
+      const [, force] = useState(0)
+      useEffect(() => {
+        if (!ctxRef || !ctxRef.locale || typeof ctxRef.locale.subscribe !== 'function') return undefined
+        return ctxRef.locale.subscribe(() => force(n => n + 1))
+      }, [])
+      return undefined
     }
 
     function CodeBody(props) {
@@ -430,6 +453,28 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // Per-language sample code for the preview tab. Falls back to a generic
+    // sample using the language's own first keyword/type when unknown.
+    const SAMPLES = {
+      rio: '// Rio sample\nfun main() {\n  var x = 42\n  if x > 0 {\n    sout("hello, rio")\n  }\n}',
+      javascript: '// JavaScript sample\nconst answer = 42\nfunction greet(name) {\n  if (name) console.log("hello, " + name)\n  return answer\n}',
+      python: '# Python sample\nclass Greeter:\n    def greet(self, name):\n        if name:\n            print("hello, " + name)\n        return True',
+      json: '{\n  "name": "sample",\n  "count": 42,\n  "enabled": true,\n  "tags": ["a", "b"]\n}',
+      shell: '#!/bin/sh\n# Shell sample\nif [ -n "$1" ]; then\n  echo "hello, $1"\nfi\nfor f in *.txt; do echo "$f"; done',
+    }
+    function sampleFor(lang) {
+      if (!lang) return ''
+      if (SAMPLES[lang.id]) return SAMPLES[lang.id]
+      const kw = (lang.keywords || []).slice(0, 3).join(' ')
+      const ty = (lang.types || []).slice(0, 2).join(' ')
+      const lc = lang.lineComment || '//'
+      const lines = [lc + ' ' + (lang.label || lang.id) + ' sample']
+      if (kw) lines.push(kw.split(' ')[0] + ' example = 42')
+      if (ty) lines.push(ty.split(' ')[0] + ' value')
+      lines.push('example(42)')
+      return lines.join('\n')
+    }
+
     function blankLanguage(id) {
       return normalizeLanguage({
         id: id || '', label: '', extensions: [], caseInsensitive: false, lineComment: '//',
@@ -438,7 +483,8 @@ window.__ModuleLoader__.load({
     }
 
     function SettingsPage(props) {
-      const { t } = props
+      useLocaleTick()
+      const t = translate
       const langs = useLanguages()
       const [selectedId, setSelectedId] = useState(() => langs[0] ? langs[0].id : '')
       const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(langs.find(l => l.id === selectedId) || blankLanguage())))
@@ -446,6 +492,8 @@ window.__ModuleLoader__.load({
       const [msg, setMsg] = useState('')
       const [err, setErr] = useState('')
       const fileRef = useRef(null)
+      const [listWidth, setListWidth] = useState(260)
+      const dragRef = useRef(null)
 
       const selected = langs.find(l => l.id === selectedId)
       const dirty = selected ? JSON.stringify(draft) !== JSON.stringify(selected) : true
@@ -458,38 +506,39 @@ window.__ModuleLoader__.load({
       const select = (lang) => {
         setSelectedId(lang.id)
         setDraft(JSON.parse(JSON.stringify(lang)))
+        setSample(sampleFor(lang))
         setMsg(''); setErr('')
       }
       const newLanguage = () => {
         let n = 1, id = 'language' + n
         while (langs.some(l => l.id === id)) { n++; id = 'language' + n }
         const fresh = blankLanguage(id)
-        fresh.label = 'New language'
-        setSelectedId(id); setDraft(fresh); setTab('language'); setMsg(''); setErr('')
+        fresh.label = t('newLang')
+        setSelectedId(id); setDraft(fresh); setSample(sampleFor(fresh)); setTab('language'); setMsg(''); setErr('')
       }
       const duplicate = () => {
         let n = 1, id = draft.id + '-copy' + n
         while (langs.some(l => l.id === id)) { n++; id = draft.id + '-copy' + n }
-        const copy = JSON.parse(JSON.stringify(draft)); copy.id = id; copy.label = copy.label + ' copy'
+        const copy = JSON.parse(JSON.stringify(draft)); copy.id = id; copy.label = copy.label + t('copySuffix')
         setSelectedId(id); setDraft(copy); setMsg(''); setErr('')
       }
       const save = () => {
         const normalized = normalizeLanguage(draft)
-        if (!normalized) { setErr('Invalid language: id is required.'); return }
-        if (normalized.extensions.length === 0) { setErr('Add at least one file extension.'); return }
+        if (!normalized) { setErr(t('errNeedId')); return }
+        if (normalized.extensions.length === 0) { setErr(t('errNeedExt')); return }
         const next = langs.filter(l => l.id !== normalized.id).concat([normalized])
         languages = next
         setSelectedId(normalized.id); setDraft(JSON.parse(JSON.stringify(normalized)))
-        persist(); setMsg('Saved. Highlighting updates immediately.'); setErr('')
+        persist(); setMsg(t('msgSaved')); setErr('')
       }
       const remove = () => {
         if (!selected) return
         const next = langs.filter(l => l.id !== selected.id)
         languages = next
         persist()
-        if (next[0]) { setSelectedId(next[0].id); setDraft(JSON.parse(JSON.stringify(next[0]))) }
-        else { setSelectedId(''); setDraft(blankLanguage()) }
-        setMsg('Language removed.'); setErr('')
+        if (next[0]) { setSelectedId(next[0].id); setDraft(JSON.parse(JSON.stringify(next[0]))); setSample(sampleFor(next[0])) }
+        else { setSelectedId(''); setDraft(blankLanguage()); setSample('') }
+        setMsg(t('msgRemoved')); setErr('')
       }
       const setField = (key, value) => setDraft(d => ({ ...d, [key]: value }))
       const setWordList = (key, value) => setDraft(d => ({ ...d, [key]: value.split(/[\s,]+/).filter(Boolean) }))
@@ -498,7 +547,20 @@ window.__ModuleLoader__.load({
         const base = BUILTIN_THEMES[name]
         if (base) setDraft(d => ({ ...d, theme: { ...base } }))
       }
-      const [sample, setSample] = useState('// sample\nfun main() {\n  var x = 42\n  sout("hello")\n}')
+      const [sample, setSample] = useState(() => sampleFor(langs.find(l => l.id === selectedId) || langs[0]))
+      const onDragStart = (e) => {
+        try {
+          dragRef.current = { x: e.clientX, w: listWidth }
+          if (e.currentTarget && e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId)
+          e.preventDefault()
+        } catch (_e) {}
+      }
+      const onDragMove = (e) => {
+        if (!dragRef.current) return
+        const next = Math.max(200, Math.min(560, dragRef.current.w + (e.clientX - dragRef.current.x)))
+        setListWidth(next)
+      }
+      const onDragEnd = () => { dragRef.current = null }
       const previewLines = useMemo(() => {
         const normalized = normalizeLanguage(draft)
         return normalized ? tokenize(sample, normalized) : []
@@ -517,20 +579,20 @@ window.__ModuleLoader__.load({
         reader.onload = () => {
           try {
             const list = normalizeLanguages(JSON.parse(String(reader.result)))
-            if (list.length === 0) { setErr('No valid languages found in file.'); return }
+            if (list.length === 0) { setErr(t('errNoLanguages')); return }
             languages = list
             persist()
-            setSelectedId(list[0].id); setDraft(JSON.parse(JSON.stringify(list[0])))
-            setMsg('Imported ' + list.length + ' language(s).'); setErr('')
-          } catch (e) { setErr('Import failed: ' + (e instanceof Error ? e.message : String(e))) }
+            setSelectedId(list[0].id); setDraft(JSON.parse(JSON.stringify(list[0]))); setSample(sampleFor(list[0]))
+            setMsg(t('msgImported', { n: list.length })); setErr('')
+          } catch (e) { setErr(t('errImport') + ': ' + (e instanceof Error ? e.message : String(e))) }
         }
         reader.readAsText(file)
       }
       const resetBuiltins = () => {
         languages = freshPresets()
         persist()
-        setSelectedId(languages[0].id); setDraft(JSON.parse(JSON.stringify(languages[0])))
-        setMsg('Restored built-in languages.'); setErr('')
+        setSelectedId(languages[0].id); setDraft(JSON.parse(JSON.stringify(languages[0]))); setSample(sampleFor(languages[0]))
+        setMsg(t('msgReset')); setErr('')
       }
 
       const renderRule = (rule, i) => h('div', { className: 'dsh-sh-rulegrid', key: i },
@@ -543,76 +605,76 @@ window.__ModuleLoader__.load({
           onChange: e => setDraft(d => ({ ...d, rules: d.rules.map((r, j) => j === i ? { ...r, pattern: e.target.value } : r) })) }),
         h('input', { className: 'dsh-sh-input', value: rule.flags || 'g', placeholder: 'flags',
           onChange: e => setDraft(d => ({ ...d, rules: d.rules.map((r, j) => j === i ? { ...r, flags: e.target.value } : r) })) }),
-        h('button', { type: 'button', className: 'dsh-sh-btn danger', title: 'Remove rule',
+        h('button', { type: 'button', className: 'dsh-sh-btn danger', title: t('removeRule'),
           onClick: () => setDraft(d => ({ ...d, rules: d.rules.filter((_r, j) => j !== i) })) }, '×')
       )
 
       const TABS = [
-        { id: 'language', label: 'Language' },
-        { id: 'lexer', label: 'Tokens & rules' },
-        { id: 'style', label: 'Style' },
-        { id: 'preview', label: 'Preview' },
+        { id: 'language', label: t('tabLanguage') },
+        { id: 'lexer', label: t('tabLexer') },
+        { id: 'style', label: t('tabStyle') },
+        { id: 'preview', label: t('tabPreview') },
       ]
       const tabContent = {
         language: h('div', { className: 'dsh-sh-card' },
-          h('h3', null, 'Language details'),
+          h('h3', null, t('details')),
           h('div', { className: 'dsh-sh-field' },
-            h('label', null, 'Id'),
-            h('input', { className: 'dsh-sh-input', value: draft.id, placeholder: 'my-lang',
+            h('label', null, t('id')),
+            h('input', { className: 'dsh-sh-input', value: draft.id, placeholder: t('idPh'),
               onChange: e => setField('id', e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '')) })),
           h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
-            h('label', null, 'Label'),
-            h('input', { className: 'dsh-sh-input', value: draft.label, placeholder: 'My language',
+            h('label', null, t('label')),
+            h('input', { className: 'dsh-sh-input', value: draft.label, placeholder: t('labelPh'),
               onChange: e => setField('label', e.target.value) })),
           h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
-            h('label', null, 'Extensions (comma or space)'),
-            h('input', { className: 'dsh-sh-input', value: draft.extensions.join(', '), placeholder: 'foo, bar',
+            h('label', null, t('extensions')),
+            h('input', { className: 'dsh-sh-input', value: draft.extensions.join(', '), placeholder: t('extensionsPh'),
               onChange: e => setField('extensions', e.target.value.split(/[\s,]+/).filter(Boolean).map(x => x.replace(/^\./, '').toLowerCase())) })),
           h('div', { className: 'dsh-sh-grid', style: { marginTop: 8 } },
             h('div', { className: 'dsh-sh-field' },
-              h('label', null, 'Line comment'),
+              h('label', null, t('lineComment')),
               h('input', { className: 'dsh-sh-input', value: draft.lineComment || '', placeholder: '//',
                 onChange: e => setField('lineComment', e.target.value) })),
             h('div', { className: 'dsh-sh-field' },
-              h('label', null, 'Block comment'),
+              h('label', null, t('blockComment')),
               h('input', { className: 'dsh-sh-input', value: (draft.blockComment || []).join(' '), placeholder: '/* */',
                 onChange: e => { const parts = e.target.value.split(/\s+/).filter(Boolean); setField('blockComment', parts.length >= 2 ? [parts[0], parts[1]] : undefined) } }))
           ),
           h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11 } },
             h('input', { type: 'checkbox', checked: draft.caseInsensitive,
-              onChange: e => setField('caseInsensitive', e.target.checked) }), 'Case insensitive')
+              onChange: e => setField('caseInsensitive', e.target.checked) }), t('caseInsensitive'))
         ),
         lexer: h('div', { className: 'dsh-sh-grid' },
           h('div', { className: 'dsh-sh-card' },
-            h('h3', null, 'Keywords / types / builtins'),
+            h('h3', null, t('kwTypesBuiltins')),
             h('div', { className: 'dsh-sh-field' },
-              h('label', null, 'Keywords'),
+              h('label', null, t('keywords')),
               h('textarea', { className: 'dsh-sh-textarea', value: draft.keywords.join(' '),
                 onChange: e => setWordList('keywords', e.target.value) })),
             h('div', { className: 'dsh-sh-field', style: { marginTop: 6 } },
-              h('label', null, 'Types'),
+              h('label', null, t('types')),
               h('textarea', { className: 'dsh-sh-textarea', value: draft.types.join(' '),
                 onChange: e => setWordList('types', e.target.value) })),
             h('div', { className: 'dsh-sh-field', style: { marginTop: 6 } },
-              h('label', null, 'Builtins'),
+              h('label', null, t('builtins')),
               h('textarea', { className: 'dsh-sh-textarea', value: draft.builtins.join(' '),
                 onChange: e => setWordList('builtins', e.target.value) }))
           ),
           h('div', { className: 'dsh-sh-card' },
             h('div', { className: 'dsh-sh-row' },
-              h('h3', { className: 'dsh-sh-grow' }, 'Token rules'),
+              h('h3', { className: 'dsh-sh-grow' }, t('tokenRules')),
               h('button', { type: 'button', className: 'dsh-sh-btn',
-                onClick: () => setDraft(d => ({ ...d, rules: d.rules.concat([{ name: '', type: 'keyword', pattern: '', flags: 'g' }]) })) }, '+ Add rule')),
-            h('div', { className: 'dsh-sh-muted', style: { marginBottom: 6 } }, 'First match at each position wins. Regex flags default to g.'),
+                onClick: () => setDraft(d => ({ ...d, rules: d.rules.concat([{ name: '', type: 'keyword', pattern: '', flags: 'g' }]) })) }, t('addRule'))),
+            h('div', { className: 'dsh-sh-muted', style: { marginBottom: 6 } }, t('ruleHint')),
             h('div', { className: 'dsh-sh-rulegrid', style: { marginBottom: 4 } },
-              h('span', { className: 'dsh-sh-muted' }, 'name'), h('span', { className: 'dsh-sh-muted' }, 'type'),
-              h('span', { className: 'dsh-sh-muted' }, 'pattern'), h('span', { className: 'dsh-sh-muted' }, 'flags'), h('span')),
+              h('span', { className: 'dsh-sh-muted' }, t('colName')), h('span', { className: 'dsh-sh-muted' }, t('colType')),
+              h('span', { className: 'dsh-sh-muted' }, t('colPattern')), h('span', { className: 'dsh-sh-muted' }, t('colFlags')), h('span')),
             draft.rules.map(renderRule)
           )
         ),
         style: h('div', { className: 'dsh-sh-card' },
           h('div', { className: 'dsh-sh-row' },
-            h('h3', { className: 'dsh-sh-grow' }, 'Highlight style'),
+            h('h3', { className: 'dsh-sh-grow' }, t('highlightStyle')),
             h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => applyPresetTheme('shiki') }, 'Shiki'),
             h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => applyPresetTheme('github') }, 'GitHub'),
             h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => applyPresetTheme('monokai') }, 'Monokai'),
@@ -626,8 +688,9 @@ window.__ModuleLoader__.load({
         ),
         preview: h('div', { className: 'dsh-sh-card' },
           h('div', { className: 'dsh-sh-row' },
-            h('h3', { className: 'dsh-sh-grow' }, 'Live preview'),
-            h('input', { className: 'dsh-sh-grow', value: sample, onChange: e => setSample(e.target.value) })),
+            h('h3', { className: 'dsh-sh-grow' }, t('livePreview'))),
+          h('textarea', { className: 'dsh-sh-sample', value: sample, spellCheck: false,
+            placeholder: t('samplePh'), onChange: e => setSample(e.target.value) }),
           h('pre', { className: 'dsh-sh-preview' },
             previewLines.map((line, i) => h('div', { key: i },
               line.map((run, j) => h('span', { key: j, style: { color: run.color } }, run.text)))))
@@ -636,14 +699,14 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'dsh-sh-page' },
         h('div', { className: 'dsh-sh-row' },
-          h('h2', { className: 'dsh-sh-grow' }, (t && t('title') ? t('title') : 'Syntax highlight')),
-          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: exportJson }, 'Export'),
-          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => fileRef.current && fileRef.current.click() }, 'Import'),
+          h('h2', { className: 'dsh-sh-grow' }, t('title')),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: exportJson }, t('export')),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => fileRef.current && fileRef.current.click() }, t('import')),
           h('input', { ref: fileRef, type: 'file', accept: '.json', style: { display: 'none' },
             onChange: e => { importJson(e.target.files && e.target.files[0]); e.target.value = '' } }),
-          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: resetBuiltins }, 'Reset'),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: resetBuiltins }, t('reset')),
         ),
-        h('p', { className: 'dsh-sh-muted' }, (t && t('hint') ? t('hint') : 'Create languages, edit tokens and colors. Changes apply immediately.')),
+        h('p', { className: 'dsh-sh-muted' }, t('hint')),
         msg ? h('div', { className: 'dsh-sh-msg' }, msg) : null,
         err ? h('div', { className: 'dsh-sh-err' }, err) : null,
 
@@ -658,9 +721,9 @@ window.__ModuleLoader__.load({
           }, item.label))
         ),
 
-        h('div', { className: 'dsh-sh-body' },
+        h('div', { className: 'dsh-sh-body', style: { '--dsh-sh-list-width': listWidth + 'px' } },
           h('div', { className: 'dsh-sh-card dsh-sh-langlist' },
-            h('h3', null, 'Languages'),
+            h('h3', null, t('languages')),
             h('div', { className: 'dsh-sh-list' }, langs.map(lang => h('div', {
               key: lang.id,
               className: 'dsh-sh-langrow' + (lang.id === selectedId ? ' active' : ''),
@@ -669,14 +732,16 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsh-sh-grow' }, lang.label),
               h('span', { className: 'dsh-sh-muted' }, lang.extensions.map(e => '.' + e).join(' '))
             ))),
-            h('div', { className: 'dsh-sh-row', style: { marginTop: 8 } },
-              h('button', { type: 'button', className: 'dsh-sh-btn primary', onClick: newLanguage }, '+ New'),
-              h('button', { type: 'button', className: 'dsh-sh-btn', onClick: duplicate, disabled: !selected }, 'Duplicate'),
-              h('button', { type: 'button', className: 'dsh-sh-btn danger', onClick: remove, disabled: !selected }, 'Delete'),
+            h('div', { className: 'dsh-sh-langactions' },
+              h('button', { type: 'button', className: 'dsh-sh-btn primary', onClick: newLanguage }, t('new')),
+              h('button', { type: 'button', className: 'dsh-sh-btn', onClick: duplicate, disabled: !selected }, t('duplicate')),
+              h('button', { type: 'button', className: 'dsh-sh-btn danger', onClick: remove, disabled: !selected }, t('delete')),
             ),
             h('button', { type: 'button', className: 'dsh-sh-btn primary', style: { width: '100%', marginTop: 8 },
-              onClick: save, disabled: !dirty }, 'Save language' + (dirty ? ' •' : '')),
+              onClick: save, disabled: !dirty }, t('save') + (dirty ? ' •' : '')),
           ),
+          h('div', { className: 'dsh-sh-resizer', role: 'separator', 'aria-orientation': 'vertical',
+            onPointerDown: onDragStart, onPointerMove: onDragMove, onPointerUp: onDragEnd, onPointerCancel: onDragEnd }),
           h('div', { className: 'dsh-sh-tabpanel', role: 'tabpanel' }, tabContent[tab])
         )
       )
@@ -729,10 +794,47 @@ window.__ModuleLoader__.load({
         ctx.effect(() => disposeStyle, 'dsh-syntax-highlight: styles')
 
         ctx.effect(() => ctx.locale.register(NS, {
-          zh: { title: '代码高亮', hint: '新建语言、编辑高亮规则与样式，改动即时生效。', copy: '复制', copied: '已复制', guide: '代码高亮设置', guideDesc: '自定义语言高亮与样式' },
-          en: { title: 'Syntax highlight', hint: 'Create languages, edit highlight rules and styles. Changes apply immediately.', copy: 'Copy', copied: 'Copied', guide: 'Syntax highlight settings', guideDesc: 'Customize language highlighting and styles' },
+          zh: {
+            title: '代码高亮', hint: '新建语言、编辑高亮规则与样式，改动即时生效。',
+            copy: '复制', copied: '已复制', guide: '代码高亮设置', guideDesc: '自定义语言高亮与样式',
+            export: '导出', import: '导入', reset: '重置',
+            tabLanguage: '语言', tabLexer: '词法规则', tabStyle: '样式', tabPreview: '预览',
+            languages: '语言列表', new: '新建', duplicate: '复制', delete: '删除', save: '保存语言',
+            details: '语言详情', id: '标识', label: '名称', extensions: '扩展名（逗号或空格分隔）',
+            lineComment: '行注释', blockComment: '块注释', caseInsensitive: '忽略大小写',
+            idPh: 'my-lang', labelPh: '我的语言', extensionsPh: 'foo, bar',
+            kwTypesBuiltins: '关键字 / 类型 / 内建函数', keywords: '关键字', types: '类型', builtins: '内建函数',
+            tokenRules: 'Token 规则', addRule: '+ 添加规则', ruleHint: '每个位置首个匹配生效，正则 flags 默认为 g。',
+            colName: '名称', colType: '类型', colPattern: '正则', colFlags: '标志',
+            highlightStyle: '高亮样式', livePreview: '实时预览', samplePh: '在此输入样例代码…',
+            removeRule: '删除规则', newLang: '新语言', copySuffix: ' 副本',
+            errNeedId: '无效语言：标识不能为空。', errNeedExt: '至少填写一个文件扩展名。',
+            msgSaved: '已保存，高亮立即生效。', msgRemoved: '已删除语言。', msgReset: '已恢复内置语言。',
+            errNoLanguages: '文件中没有有效语言。', errImport: '导入失败',
+            msgImported: '已导入 {n} 个语言。',
+          },
+          en: {
+            title: 'Syntax highlight', hint: 'Create languages, edit highlight rules and styles. Changes apply immediately.',
+            copy: 'Copy', copied: 'Copied', guide: 'Syntax highlight settings', guideDesc: 'Customize language highlighting and styles',
+            export: 'Export', import: 'Import', reset: 'Reset',
+            tabLanguage: 'Language', tabLexer: 'Tokens & rules', tabStyle: 'Style', tabPreview: 'Preview',
+            languages: 'Languages', new: 'New', duplicate: 'Duplicate', delete: 'Delete', save: 'Save language',
+            details: 'Language details', id: 'Id', label: 'Label', extensions: 'Extensions (comma or space)',
+            lineComment: 'Line comment', blockComment: 'Block comment', caseInsensitive: 'Case insensitive',
+            idPh: 'my-lang', labelPh: 'My language', extensionsPh: 'foo, bar',
+            kwTypesBuiltins: 'Keywords / types / builtins', keywords: 'Keywords', types: 'Types', builtins: 'Builtins',
+            tokenRules: 'Token rules', addRule: '+ Add rule', ruleHint: 'First match at each position wins. Regex flags default to g.',
+            colName: 'name', colType: 'type', colPattern: 'pattern', colFlags: 'flags',
+            highlightStyle: 'Highlight style', livePreview: 'Live preview', samplePh: 'Type sample code here…',
+            removeRule: 'Remove rule', newLang: 'New language', copySuffix: ' copy',
+            errNeedId: 'Invalid language: id is required.', errNeedExt: 'Add at least one file extension.',
+            msgSaved: 'Saved. Highlighting updates immediately.', msgRemoved: 'Language removed.', msgReset: 'Restored built-in languages.',
+            errNoLanguages: 'No valid languages found in file.', errImport: 'Import failed',
+            msgImported: 'Imported {n} language(s).',
+          },
         }), 'dsh-syntax-highlight: dictionaries')
         const t = ctx.locale.bind(NS)
+        translate = t
 
         // Merge Host config (the authoritative source agents write to) with
         // localStorage (the user's own edits). Config wins on id collisions so
@@ -776,7 +878,7 @@ window.__ModuleLoader__.load({
           PanelIcon,
         )), 'dsh-syntax-highlight: left sidebar panel row')
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register(
-          { name: 'main', key: ID }, SettingsPage,
+          { name: 'main', key: ID, locale: NS }, SettingsPage,
         )), 'dsh-syntax-highlight: main settings page')
       },
     }
