@@ -323,6 +323,15 @@ window.__ModuleLoader__.load({
 .dsh-sh-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .dsh-sh-field label{font-size:11px;color:var(--dsw-alias-label-secondary)}
 .dsh-sh-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dsh-sh-tabs{display:flex;gap:2px;flex:0 0 auto;border-bottom:1px solid var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover))}
+.dsh-sh-tab{padding:7px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}
+@media (hover:hover){.dsh-sh-tab:hover{color:var(--dsw-alias-label-primary)}}
+.dsh-sh-tab.active{color:var(--dsw-alias-label-primary);border-bottom-color:var(--dsw-alias-state-business-primary)}
+.dsh-sh-tab:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
+.dsh-sh-body{display:grid;grid-template-columns:220px 1fr;gap:12px;flex:1 1 auto;min-height:0}
+.dsh-sh-langlist{align-self:start}
+.dsh-sh-tabpanel{min-width:0}
+@media (max-width:720px){.dsh-sh-body{grid-template-columns:1fr}}
 .dsh-sh-rulegrid{display:grid;grid-template-columns:1fr 110px 2fr 70px 26px;gap:6px;align-items:center}
 .dsh-sh-swatches{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
 .dsh-sh-swatch{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-secondary)}
@@ -433,11 +442,13 @@ window.__ModuleLoader__.load({
       const langs = useLanguages()
       const [selectedId, setSelectedId] = useState(() => langs[0] ? langs[0].id : '')
       const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(langs.find(l => l.id === selectedId) || blankLanguage())))
+      const [tab, setTab] = useState('language')
       const [msg, setMsg] = useState('')
       const [err, setErr] = useState('')
       const fileRef = useRef(null)
 
       const selected = langs.find(l => l.id === selectedId)
+      const dirty = selected ? JSON.stringify(draft) !== JSON.stringify(selected) : true
       useEffect(() => {
         if (selected && selectedId === draft.id) return
         const next = langs[0]
@@ -454,7 +465,7 @@ window.__ModuleLoader__.load({
         while (langs.some(l => l.id === id)) { n++; id = 'language' + n }
         const fresh = blankLanguage(id)
         fresh.label = 'New language'
-        setSelectedId(id); setDraft(fresh); setMsg(''); setErr('')
+        setSelectedId(id); setDraft(fresh); setTab('language'); setMsg(''); setErr('')
       }
       const duplicate = () => {
         let n = 1, id = draft.id + '-copy' + n
@@ -482,12 +493,10 @@ window.__ModuleLoader__.load({
       }
       const setField = (key, value) => setDraft(d => ({ ...d, [key]: value }))
       const setWordList = (key, value) => setDraft(d => ({ ...d, [key]: value.split(/[\s,]+/).filter(Boolean) }))
-      const setTheme = (type, value) => setDraft(d => ({ ...d, theme: { ...d.theme, [type]: value } }))
-
+      const setTheme = (type, value) => setDraft(d => ({ ...d, theme: { ...(d.theme || {}), [type]: value } }))
       const applyPresetTheme = (name) => {
         const base = BUILTIN_THEMES[name]
-        if (!base) return
-        setDraft(d => ({ ...d, theme: { ...base } }))
+        if (base) setDraft(d => ({ ...d, theme: { ...base } }))
       }
       const [sample, setSample] = useState('// sample\nfun main() {\n  var x = 42\n  sout("hello")\n}')
       const previewLines = useMemo(() => {
@@ -507,8 +516,7 @@ window.__ModuleLoader__.load({
         const reader = new FileReader()
         reader.onload = () => {
           try {
-            const parsed = JSON.parse(String(reader.result))
-            const list = normalizeLanguages(parsed)
+            const list = normalizeLanguages(JSON.parse(String(reader.result)))
             if (list.length === 0) { setErr('No valid languages found in file.'); return }
             languages = list
             persist()
@@ -539,68 +547,42 @@ window.__ModuleLoader__.load({
           onClick: () => setDraft(d => ({ ...d, rules: d.rules.filter((_r, j) => j !== i) })) }, '×')
       )
 
-      return h('div', { className: 'dsh-sh-page' },
-        h('h2', null, (t && t('title') ? t('title') : 'Syntax highlight')),
-        h('p', { className: 'dsh-sh-muted' }, (t && t('hint') ? t('hint') : 'Create languages, edit tokens and colors. Changes apply immediately.')),
-
-        h('div', { className: 'dsh-sh-row' },
-          h('button', { type: 'button', className: 'dsh-sh-btn primary', onClick: newLanguage }, '+ New language'),
-          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: duplicate, disabled: !selected }, 'Duplicate'),
-          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: save }, 'Save'),
-          h('button', { type: 'button', className: 'dsh-sh-btn danger', onClick: remove, disabled: !selected }, 'Delete'),
-          h('span', { className: 'dsh-sh-grow' }),
-          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: exportJson }, 'Export'),
-          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => fileRef.current && fileRef.current.click() }, 'Import'),
-          h('input', { ref: fileRef, type: 'file', accept: '.json', style: { display: 'none' },
-            onChange: e => { importJson(e.target.files && e.target.files[0]); e.target.value = '' } }),
-          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: resetBuiltins }, 'Reset')
-        ),
-        msg ? h('div', { className: 'dsh-sh-msg' }, msg) : null,
-        err ? h('div', { className: 'dsh-sh-err' }, err) : null,
-
-        h('div', { className: 'dsh-sh-grid' },
-          h('div', { className: 'dsh-sh-card' },
-            h('h3', null, 'Languages'),
-            h('div', { className: 'dsh-sh-list' }, langs.map(lang => h('div', {
-              key: lang.id,
-              className: 'dsh-sh-langrow' + (lang.id === selectedId ? ' active' : ''),
-              onClick: () => select(lang),
-            },
-              h('span', { className: 'dsh-sh-grow' }, lang.label),
-              h('span', { className: 'dsh-sh-muted' }, lang.extensions.map(e => '.' + e).join(' '))
-            )))
-          ),
-          h('div', { className: 'dsh-sh-card' },
-            h('h3', null, 'Language details'),
+      const TABS = [
+        { id: 'language', label: 'Language' },
+        { id: 'lexer', label: 'Tokens & rules' },
+        { id: 'style', label: 'Style' },
+        { id: 'preview', label: 'Preview' },
+      ]
+      const tabContent = {
+        language: h('div', { className: 'dsh-sh-card' },
+          h('h3', null, 'Language details'),
+          h('div', { className: 'dsh-sh-field' },
+            h('label', null, 'Id'),
+            h('input', { className: 'dsh-sh-input', value: draft.id, placeholder: 'my-lang',
+              onChange: e => setField('id', e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '')) })),
+          h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
+            h('label', null, 'Label'),
+            h('input', { className: 'dsh-sh-input', value: draft.label, placeholder: 'My language',
+              onChange: e => setField('label', e.target.value) })),
+          h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
+            h('label', null, 'Extensions (comma or space)'),
+            h('input', { className: 'dsh-sh-input', value: draft.extensions.join(', '), placeholder: 'foo, bar',
+              onChange: e => setField('extensions', e.target.value.split(/[\s,]+/).filter(Boolean).map(x => x.replace(/^\./, '').toLowerCase())) })),
+          h('div', { className: 'dsh-sh-grid', style: { marginTop: 8 } },
             h('div', { className: 'dsh-sh-field' },
-              h('label', null, 'Id'),
-              h('input', { className: 'dsh-sh-input', value: draft.id, placeholder: 'my-lang',
-                onChange: e => setField('id', e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '')) })),
-            h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
-              h('label', null, 'Label'),
-              h('input', { className: 'dsh-sh-input', value: draft.label, placeholder: 'My language',
-                onChange: e => setField('label', e.target.value) })),
-            h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
-              h('label', null, 'Extensions (comma or space)'),
-              h('input', { className: 'dsh-sh-input', value: draft.extensions.join(', '), placeholder: 'foo, bar',
-                onChange: e => setField('extensions', e.target.value.split(/[\s,]+/).filter(Boolean).map(x => x.replace(/^\./, '').toLowerCase())) })),
-            h('div', { className: 'dsh-sh-grid', style: { marginTop: 8 } },
-              h('div', { className: 'dsh-sh-field' },
-                h('label', null, 'Line comment'),
-                h('input', { className: 'dsh-sh-input', value: draft.lineComment || '', placeholder: '//',
-                  onChange: e => setField('lineComment', e.target.value) })),
-              h('div', { className: 'dsh-sh-field' },
-                h('label', null, 'Block comment'),
-                h('input', { className: 'dsh-sh-input', value: (draft.blockComment || []).join(' '), placeholder: '/* */',
-                  onChange: e => { const parts = e.target.value.split(/\s+/).filter(Boolean); setField('blockComment', parts.length >= 2 ? [parts[0], parts[1]] : undefined) } }))
-            ),
-            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11 } },
-              h('input', { type: 'checkbox', checked: draft.caseInsensitive,
-                onChange: e => setField('caseInsensitive', e.target.checked) }), 'Case insensitive')
-          )
+              h('label', null, 'Line comment'),
+              h('input', { className: 'dsh-sh-input', value: draft.lineComment || '', placeholder: '//',
+                onChange: e => setField('lineComment', e.target.value) })),
+            h('div', { className: 'dsh-sh-field' },
+              h('label', null, 'Block comment'),
+              h('input', { className: 'dsh-sh-input', value: (draft.blockComment || []).join(' '), placeholder: '/* */',
+                onChange: e => { const parts = e.target.value.split(/\s+/).filter(Boolean); setField('blockComment', parts.length >= 2 ? [parts[0], parts[1]] : undefined) } }))
+          ),
+          h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11 } },
+            h('input', { type: 'checkbox', checked: draft.caseInsensitive,
+              onChange: e => setField('caseInsensitive', e.target.checked) }), 'Case insensitive')
         ),
-
-        h('div', { className: 'dsh-sh-grid' },
+        lexer: h('div', { className: 'dsh-sh-grid' },
           h('div', { className: 'dsh-sh-card' },
             h('h3', null, 'Keywords / types / builtins'),
             h('div', { className: 'dsh-sh-field' },
@@ -628,8 +610,7 @@ window.__ModuleLoader__.load({
             draft.rules.map(renderRule)
           )
         ),
-
-        h('div', { className: 'dsh-sh-card' },
+        style: h('div', { className: 'dsh-sh-card' },
           h('div', { className: 'dsh-sh-row' },
             h('h3', { className: 'dsh-sh-grow' }, 'Highlight style'),
             h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => applyPresetTheme('shiki') }, 'Shiki'),
@@ -643,14 +624,60 @@ window.__ModuleLoader__.load({
               onChange: e => setTheme(type, e.target.value) })
           )))
         ),
-
-        h('div', { className: 'dsh-sh-card' },
+        preview: h('div', { className: 'dsh-sh-card' },
           h('div', { className: 'dsh-sh-row' },
             h('h3', { className: 'dsh-sh-grow' }, 'Live preview'),
             h('input', { className: 'dsh-sh-grow', value: sample, onChange: e => setSample(e.target.value) })),
           h('pre', { className: 'dsh-sh-preview' },
             previewLines.map((line, i) => h('div', { key: i },
               line.map((run, j) => h('span', { key: j, style: { color: run.color } }, run.text)))))
+        ),
+      }
+
+      return h('div', { className: 'dsh-sh-page' },
+        h('div', { className: 'dsh-sh-row' },
+          h('h2', { className: 'dsh-sh-grow' }, (t && t('title') ? t('title') : 'Syntax highlight')),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: exportJson }, 'Export'),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => fileRef.current && fileRef.current.click() }, 'Import'),
+          h('input', { ref: fileRef, type: 'file', accept: '.json', style: { display: 'none' },
+            onChange: e => { importJson(e.target.files && e.target.files[0]); e.target.value = '' } }),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: resetBuiltins }, 'Reset'),
+        ),
+        h('p', { className: 'dsh-sh-muted' }, (t && t('hint') ? t('hint') : 'Create languages, edit tokens and colors. Changes apply immediately.')),
+        msg ? h('div', { className: 'dsh-sh-msg' }, msg) : null,
+        err ? h('div', { className: 'dsh-sh-err' }, err) : null,
+
+        h('div', { className: 'dsh-sh-tabs', role: 'tablist' },
+          TABS.map(item => h('button', {
+            key: item.id,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': tab === item.id ? 'true' : 'false',
+            className: 'dsh-sh-tab' + (tab === item.id ? ' active' : ''),
+            onClick: () => setTab(item.id),
+          }, item.label))
+        ),
+
+        h('div', { className: 'dsh-sh-body' },
+          h('div', { className: 'dsh-sh-card dsh-sh-langlist' },
+            h('h3', null, 'Languages'),
+            h('div', { className: 'dsh-sh-list' }, langs.map(lang => h('div', {
+              key: lang.id,
+              className: 'dsh-sh-langrow' + (lang.id === selectedId ? ' active' : ''),
+              onClick: () => select(lang),
+            },
+              h('span', { className: 'dsh-sh-grow' }, lang.label),
+              h('span', { className: 'dsh-sh-muted' }, lang.extensions.map(e => '.' + e).join(' '))
+            ))),
+            h('div', { className: 'dsh-sh-row', style: { marginTop: 8 } },
+              h('button', { type: 'button', className: 'dsh-sh-btn primary', onClick: newLanguage }, '+ New'),
+              h('button', { type: 'button', className: 'dsh-sh-btn', onClick: duplicate, disabled: !selected }, 'Duplicate'),
+              h('button', { type: 'button', className: 'dsh-sh-btn danger', onClick: remove, disabled: !selected }, 'Delete'),
+            ),
+            h('button', { type: 'button', className: 'dsh-sh-btn primary', style: { width: '100%', marginTop: 8 },
+              onClick: save, disabled: !dirty }, 'Save language' + (dirty ? ' •' : '')),
+          ),
+          h('div', { className: 'dsh-sh-tabpanel', role: 'tabpanel' }, tabContent[tab])
         )
       )
     }
@@ -707,12 +734,24 @@ window.__ModuleLoader__.load({
         }), 'dsh-syntax-highlight: dictionaries')
         const t = ctx.locale.bind(NS)
 
-        // Seed from Host config once; localStorage edits win afterwards.
+        // Merge Host config (the authoritative source agents write to) with
+        // localStorage (the user's own edits). Config wins on id collisions so
+        // a language added/updated by an agent through `config.languages` always
+        // takes effect after a page refresh; localStorage-only languages remain.
         const stored = readStorage()
-        if (stored) { languages = stored }
-        else if (config && config.languages && typeof config.languages.get === 'function') {
-          const seeded = normalizeLanguages(config.languages.get())
-          if (seeded.length > 0) languages = seeded
+        const configValue = (config && config.languages && typeof config.languages.get === 'function')
+          ? config.languages.get() : []
+        // normalizeLanguages accepts a {languages:[...]} config object; wrap a
+        // bare array from the config node so either shape works.
+        const configured = normalizeLanguages(
+          Array.isArray(configValue) ? { languages: configValue } : configValue,
+        )
+        if (configured.length > 0) {
+          const byId = new Map((stored || []).map(l => [l.id, l]))
+          for (const lang of configured) byId.set(lang.id, lang) // config overrides same id
+          languages = [...byId.values()]
+        } else if (stored) {
+          languages = stored
         }
         // Back-compat: old customRules appended to the Rio preset.
         if (config && config.customRules && typeof config.customRules.get === 'function') {

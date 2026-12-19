@@ -11,19 +11,20 @@ Multi-language syntax highlighting for DSH's file browser / document preview. Hi
 
 ## Sidebar page
 
-Click the **Syntax highlight** entry (highlighter-pen icon) in the **left sidebar** to open the settings page in the main area. The page lets you:
+Click the **Syntax highlight** entry (highlighter-pen icon) in the **left sidebar** to open the settings page in the main area. A language list sits on the left; four tabs organize the editor:
 
-- **New language** — create a language with an id, label, file extensions, comment markers and token lists.
-- **Edit** — keywords, types, builtins, ordered regex rules (first match wins), and case sensitivity.
-- **Highlight style** — set the CSS color for each token type, or apply a Shiki / GitHub / Monokai / Dracula palette.
-- **Live preview** — type sample code and see the current rules and colors applied immediately.
-- **Import / Export / Reset** — move your configuration between profiles as JSON, or restore the built-in presets.
+- **Language** — id, label, file extensions, comment markers, case sensitivity.
+- **Tokens & rules** — keywords, types, builtins, ordered regex rules (first match wins).
+- **Style** — the CSS color for each token type, or a Shiki / GitHub / Monokai / Dracula palette.
+- **Preview** — type sample code and see the current rules and colors applied immediately.
 
-Changes save to the browser immediately and apply to open previews without a reload.
+Use **New / Duplicate / Delete / Save language** in the language list, and **Import / Export / Reset** in the header. UI edits save to the browser immediately and apply to open previews without a reload.
 
-## Configuration (advanced)
+## Configuration and the bundled skill
 
-The plugin row also accepts volatile config fields: `languages` (array of language definitions) and `customRules` (legacy). The sidebar page is the recommended editor.
+The plugin row accepts volatile config fields: `languages` (array of language definitions) and `customRules` (legacy). **Config is authoritative**: on an id collision it overrides browser-local edits, so an Agent adding a language through config always takes effect after one page refresh.
+
+A bundled skill `dsh-add-code-highlight` ships with the plugin. Ask an Agent to add highlighting for a language and it follows the skill to write the language object into `config.languages`. The skill documents the schema, where to put it, the refresh caveat, and regex tips. Project/user skills with the same name override it (rank 600).
 
 ## Limitations
 

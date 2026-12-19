@@ -136,4 +136,12 @@ export function normalizeConfig(raw) {
   return { languages, customRules }
 }
 
-export function apply(_ctx, _config) {}
+import { registerBundledSkill } from './skill.js'
+
+export function apply(ctx, _config) {
+  // Publish the bundled skill that teaches agents how to add languages through
+  // this plugin. Missing `skills` service only means no skill — never breaks us.
+  registerBundledSkill(ctx, (message) => {
+    try { console.warn(message) } catch (_e) { /* logging unavailable */ }
+  })
+}
