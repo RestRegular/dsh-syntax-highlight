@@ -255,7 +255,6 @@ window.__ModuleLoader__.load({
     const ID = '@restregular/dsh-syntax-highlight'
     const NS = 'dshSyntaxHighlight'
     const STORAGE_KEY = 'dsh-syntax-highlight/languages/v1'
-    const PAGE_KIND = 'dsh-syntax-highlight-settings'
     const listeners = new Set()
     let languages = freshPresets()
 
@@ -408,6 +407,16 @@ window.__ModuleLoader__.load({
     /* ================================================================== *
      * Management page: create / edit languages, rules, and theme colors.
      * ================================================================== */
+    /** Left-sidebar panel icon: a simple highlighter-pen glyph. */
+    function PanelIcon(props) {
+      const size = (props && props.size) || 18
+      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
+        h('path', { d: 'M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z', stroke: 'currentColor', strokeWidth: 1.6, strokeLinejoin: 'round' }),
+        h('path', { d: 'M14.5 6.5l3 3', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
+        h('path', { d: 'M3 22h18', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' })
+      )
+    }
+
     function blankLanguage(id) {
       return normalizeLanguage({
         id: id || '', label: '', extensions: [], caseInsensitive: false, lineComment: '//',
@@ -416,7 +425,7 @@ window.__ModuleLoader__.load({
     }
 
     function SettingsPage(props) {
-      const { t, useTabInfo, tab } = props
+      const { t } = props
       const langs = useLanguages()
       const [selectedId, setSelectedId] = useState(() => langs[0] ? langs[0].id : '')
       const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(langs.find(l => l.id === selectedId) || blankLanguage())))
@@ -716,44 +725,16 @@ window.__ModuleLoader__.load({
           { name: 'sidebar.right.tab.document', key: ID, locale: NS }, CodeBody,
         )), 'dsh-syntax-highlight: code body')
 
-        // Management page as a right-sidebar tab: type + guide entry + body.
-        ctx.effect(() => {
-          const sidebar = ctx.get('sidebarRightTabs')
-          let disposeType
-          if (sidebar && typeof sidebar.register === 'function') {
-            disposeType = sidebar.register({
-              id: ID + '/settings',
-              kind: PAGE_KIND,
-              priority: 'extension',
-              title: () => t('guide'),
-              guide: [{ id: 'settings', order: 70, title: () => t('guide'), description: () => t('guideDesc') }],
-            })
-          }
-          const slotDispose = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
-            { name: 'sidebar.right.pane.tab', key: ID + '/settings', locale: NS }, SettingsPage,
-          ))
-          const disposeGuide = ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register(
-            { name: 'sidebar.right.tab.guide.entry', key: ID + '/settings', locale: NS },
-            (guideProps) => {
-              const info = guideProps.useTabInfo ? guideProps.useTabInfo() : undefined
-              return h('div', {
-                className: 'dsh-sh-langrow',
-                onClick: () => {
-                  try { info && info.tab.actions.openTab(PAGE_KIND, { replaceTab: true }) } catch (_e) {}
-                },
-              },
-                h('span', { style: { fontSize: 18, marginRight: 8 } }, '✦'),
-                h('span', { className: 'dsh-sh-grow' }, guideProps.title || t('guide')),
-                h('span', { className: 'dsh-sh-muted' }, guideProps.description || t('guideDesc'))
-              )
-            },
-          ))
-          return () => {
-            disposeGuide()
-            slotDispose()
-            if (disposeType) disposeType()
-          }
-        }, 'dsh-syntax-highlight: settings page')
+        // Management page on the LEFT sidebar: a panel row in `sidebar.panellist`
+        // and the central `main` page, both keyed by the same id. The owner
+        // wires the panel row's click to select the matching `main` key.
+        ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+          { name: 'sidebar.panellist', id: ID, order: 65, label: () => t('guide'), locale: NS },
+          PanelIcon,
+        )), 'dsh-syntax-highlight: left sidebar panel row')
+        ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register(
+          { name: 'main', key: ID }, SettingsPage,
+        )), 'dsh-syntax-highlight: main settings page')
       },
     }
   },

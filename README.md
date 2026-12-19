@@ -14,7 +14,7 @@ Rio presets come from the [RCC compiler](https://github.com/rio-is-real/rcc) pro
 
 ## Usage
 
-Open the right sidebar's start/guide page and choose **Syntax highlight settings** (✦). There you can:
+Click the **Syntax highlight** entry (highlighter-pen icon) in the **left sidebar** to open the settings page in the main area. There you can:
 
 - **New language** — set id, label, file extensions, comment markers, keywords/types/builtins.
 - **Token rules** — ordered JavaScript regex rules; the first match at each position wins.

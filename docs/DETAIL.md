@@ -11,7 +11,7 @@ Multi-language syntax highlighting for DSH's file browser / document preview. Hi
 
 ## Sidebar page
 
-Open the right sidebar's guide/start page and choose **Syntax highlight settings** (✦). The page lets you:
+Click the **Syntax highlight** entry (highlighter-pen icon) in the **left sidebar** to open the settings page in the main area. The page lets you:
 
 - **New language** — create a language with an id, label, file extensions, comment markers and token lists.
 - **Edit** — keywords, types, builtins, ordered regex rules (first match wins), and case sensitivity.
