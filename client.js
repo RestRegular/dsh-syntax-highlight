@@ -443,13 +443,18 @@ window.__ModuleLoader__.load({
     /* ================================================================== *
      * Management page: create / edit languages, rules, and theme colors.
      * ================================================================== */
-    /** Left-sidebar panel icon: a simple highlighter-pen glyph. */
+    /** Left-sidebar panel icon: line-art version of the plugin's own icon
+     *  (angle brackets with a highlighted token bar), drawn from 36x36 to 24x24. */
     function PanelIcon(props) {
       const size = (props && props.size) || 18
+      const line = { fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
-        h('path', { d: 'M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z', stroke: 'currentColor', strokeWidth: 1.6, strokeLinejoin: 'round' }),
-        h('path', { d: 'M14.5 6.5l3 3', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }),
-        h('path', { d: 'M3 22h18', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' })
+        h('path', Object.assign({}, line, { d: 'M8.4 7 4 12l4.4 5' })),
+        h('path', Object.assign({}, line, { d: 'M15.6 7 20 12l-4.4 5' })),
+        h('rect', Object.assign({}, line, {
+          x: 10.13, y: 6.6, width: 2, height: 12, rx: 1,
+          transform: 'rotate(18 11.13 12.6)',
+        }))
       )
     }
 
@@ -796,7 +801,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, {
           zh: {
             title: '代码高亮', hint: '新建语言、编辑高亮规则与样式，改动即时生效。',
-            copy: '复制', copied: '已复制', guide: '代码高亮设置', guideDesc: '自定义语言高亮与样式',
+            copy: '复制', copied: '已复制', guide: '代码高亮', guideDesc: '自定义语言高亮与样式',
             export: '导出', import: '导入', reset: '重置',
             tabLanguage: '语言', tabLexer: '词法规则', tabStyle: '样式', tabPreview: '预览',
             languages: '语言列表', new: '新建', duplicate: '复制', delete: '删除', save: '保存语言',
@@ -815,7 +820,7 @@ window.__ModuleLoader__.load({
           },
           en: {
             title: 'Syntax highlight', hint: 'Create languages, edit highlight rules and styles. Changes apply immediately.',
-            copy: 'Copy', copied: 'Copied', guide: 'Syntax highlight settings', guideDesc: 'Customize language highlighting and styles',
+            copy: 'Copy', copied: 'Copied', guide: 'Syntax highlight', guideDesc: 'Customize language highlighting and styles',
             export: 'Export', import: 'Import', reset: 'Reset',
             tabLanguage: 'Language', tabLexer: 'Tokens & rules', tabStyle: 'Style', tabPreview: 'Preview',
             languages: 'Languages', new: 'New', duplicate: 'Duplicate', delete: 'Delete', save: 'Save language',
