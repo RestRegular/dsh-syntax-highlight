@@ -4,10 +4,15 @@
 /**
  * Client half of @restregular/dsh-syntax-highlight.
  *
- * Registers a `.rio` document preview at the `extension` priority (which outranks
- * the built-in `builtin` Code renderer) and renders the accumulated text with a
- * self-contained, data-driven Rio tokenizer. Token colors use the DSH theme's
- * `--shiki-token-*` custom properties, so both light and dark themes are honored.
+ * Registers a document preview at `extension` priority for every configured
+ * language extension, renders with a data-driven tokenizer whose colors and
+ * rules are fully user-defined, and contributes a right-sidebar guide entry
+ * that opens a management page where languages and highlight styles can be
+ * created and edited.
+ *
+ * Persistence: the volatile Host config (`config.languages`) seeds the initial
+ * value; edits are saved to localStorage and are immediately used by the
+ * renderer. Import/export round-trips the whole config as JSON.
  */
 
 window.__ModuleLoader__.load({
@@ -15,334 +20,740 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useMemo, useCallback } = React
+    const { useState, useMemo, useCallback, useEffect, useRef } = React
 
-    const ID = '@restregular/dsh-syntax-highlight/rio'
-    const NS = 'dshSyntaxHighlight'
-
-    /* ------------------------------------------------------------------ *
-     * Rio tokenizer (inlined so the module is self-contained).
-     * `type` selects a --shiki-token-* CSS variable; custom rules append.
-     * ------------------------------------------------------------------ */
-    const COLOR_BY_TYPE = {
-      keyword: 'var(--shiki-token-keyword)',
-      type: 'var(--shiki-token-constant)',
-      constant: 'var(--shiki-token-constant)',
-      string: 'var(--shiki-token-string)',
-      'string-expression': 'var(--shiki-token-string-expression)',
-      comment: 'var(--shiki-token-comment)',
-      number: 'var(--shiki-token-constant)',
-      function: 'var(--shiki-token-function)',
-      parameter: 'var(--shiki-token-parameter)',
-      punctuation: 'var(--shiki-token-punctuation)',
-      link: 'var(--shiki-token-link)',
-      operator: 'var(--shiki-token-punctuation)',
-      plain: 'var(--shiki-foreground)',
-    }
-
-    const KEYWORDS = [
-      'fun', 'ret', 'return', 'var', 'const', 'if', 'elif', 'else', 'while', 'until', 'for',
-      'break', 'continue', 'try', 'catch', 'finally', 'throw', 'scope', 'spawn', 'lock',
-      'class', 'struct', 'ctor', 'this', 'super', 'import', 'static', 'as', 'in', 'new',
+    /* ================================================================== *
+     * shared.js (inlined: normalization + tokenizer)
+     * ================================================================== */
+    const TOKEN_TYPES = [
+      'keyword', 'type', 'builtin', 'string', 'comment', 'number', 'function',
+      'operator', 'punctuation', 'constant', 'link', 'parameter', 'property', 'plain',
     ]
-    const TYPES = [
-      'int', 'i32', 'float', 'bool', 'char', 'str', 'ptr', 'null',
-      'list', 'dict', 'series', 'Body', 'Content', 'Ref', 'Mut', 'Take', 'R', 'Pool', 'Link',
-      'Locked', 'Atomic', 'Chan',
-    ]
-    const BUILTINS = ['sout', 'serr', 'soutv', 'clone', 'breakpoint', 'size', 'main']
-
-    function escapeRegExp(text) {
-      return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const BUILTIN_THEMES = {
+      shiki: {
+        keyword: 'var(--shiki-token-keyword)', type: 'var(--shiki-token-constant)',
+        builtin: 'var(--shiki-token-function)', string: 'var(--shiki-token-string)',
+        comment: 'var(--shiki-token-comment)', number: 'var(--shiki-token-constant)',
+        function: 'var(--shiki-token-function)', operator: 'var(--shiki-token-punctuation)',
+        punctuation: 'var(--shiki-token-punctuation)', constant: 'var(--shiki-token-constant)',
+        link: 'var(--shiki-token-link)', parameter: 'var(--shiki-token-parameter)',
+        property: 'var(--shiki-token-parameter)', plain: 'var(--shiki-foreground)',
+      },
+      github: {
+        keyword: '#d73a49', type: '#6f42c1', builtin: '#005cc5', string: '#032f62',
+        comment: '#6a737d', number: '#005cc5', function: '#6f42c1', operator: '#d73a49',
+        punctuation: '#24292e', constant: '#005cc5', link: '#032f62',
+        parameter: '#e36209', property: '#e36209', plain: 'var(--dsw-alias-label-primary)',
+      },
+      monokai: {
+        keyword: '#f92672', type: '#66d9ef', builtin: '#a6e22e', string: '#e6db74',
+        comment: '#75715e', number: '#ae81ff', function: '#a6e22e', operator: '#f92672',
+        punctuation: '#f8f8f2', constant: '#ae81ff', link: '#e6db74',
+        parameter: '#f8f8f2', property: '#f8f8f2', plain: 'var(--dsw-alias-label-primary)',
+      },
+      dracula: {
+        keyword: '#ff79c6', type: '#8be9fd', builtin: '#50fa7b', string: '#f1fa8c',
+        comment: '#6272a4', number: '#bd93f9', function: '#50fa7b', operator: '#ff79c6',
+        punctuation: '#f8f8f2', constant: '#bd93f9', link: '#f1fa8c',
+        parameter: '#f8f8f2', property: '#f8f8f2', plain: 'var(--dsw-alias-label-primary)',
+      },
     }
-    function compileRule(type, source, flags, scope) {
-      try {
-        return { type, scope: scope || type, regex: new RegExp(source, flags.indexOf('g') >= 0 ? flags : flags + 'g') }
-      } catch (_e) { return undefined }
+    function isObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v) }
+    function str(v, f) { return typeof v === 'string' ? v : (f === undefined ? '' : f) }
+    function strList(v) { return Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.length > 0) : [] }
+    function escapeRegExp(t) { return String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
+    function words(list) { return list.map(escapeRegExp).join('|') }
+    function normalizeRule(raw) {
+      if (!isObject(raw)) return undefined
+      const pattern = str(raw.pattern)
+      if (pattern === '') return undefined
+      let flags = str(raw.flags, 'g')
+      if (!flags.includes('g')) flags += 'g'
+      try { new RegExp(pattern, flags) } catch { return undefined }
+      return { name: str(raw.name), type: TOKEN_TYPES.includes(raw.type) ? raw.type : 'keyword', pattern, flags }
     }
-    function words(ws) { return ws.map(escapeRegExp).join('|') }
-
-    function buildRules(customRules) {
-      const rules = []
-      rules.push(compileRule('comment', '//[^\\n]*', 'g', 'comment'))
-      rules.push(compileRule('string', '"(?:\\\\.|[^"\\\\\\n])*"?', 'g', 'string'))
-      rules.push(compileRule('string', "'(?:\\\\.|[^'\\\\\\n])*'?", 'g', 'string'))
-      rules.push(compileRule('number', '\\b(?:0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b', 'g', 'constant'))
-      rules.push(compileRule('keyword', '\\b(?:' + words(KEYWORDS) + ')\\b', 'g', 'keyword'))
-      rules.push(compileRule('type', '\\b(?:' + words(TYPES) + ')\\b', 'g', 'constant'))
-      rules.push(compileRule('function', '\\b(?:' + words(BUILTINS) + ')\\b(?=\\s*\\()', 'g', 'function'))
-      rules.push(compileRule('function', '\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()', 'g', 'function'))
-      rules.push(compileRule('operator', '=>|==|!=|>=|<=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|\\+\\+|--|->|[-+*/%=<>!&|^~?:]', 'g', 'operator'))
-      rules.push(compileRule('punctuation', '[{}\\[\\]();,.]', 'g', 'punctuation'))
-
-      const custom = Array.isArray(customRules) ? customRules : []
-      for (const rule of custom) {
-        if (!rule || typeof rule.pattern !== 'string' || typeof rule.type !== 'string') continue
-        const compiled = compileRule(rule.type, rule.pattern, typeof rule.flags === 'string' ? rule.flags : 'g', rule.scope)
-        if (compiled) { compiled.name = rule.name; rules.push(compiled) }
+    function normalizeTheme(raw) {
+      const base = BUILTIN_THEMES.shiki
+      const out = {}
+      for (const type of TOKEN_TYPES) out[type] = isObject(raw) && typeof raw[type] === 'string' && raw[type] !== '' ? raw[type] : base[type]
+      return out
+    }
+    function normalizeLanguage(raw) {
+      if (!isObject(raw)) return undefined
+      const id = str(raw.id).trim()
+      if (id === '') return undefined
+      const label = str(raw.label).trim() || id
+      const extensions = strList(raw.extensions).map(e => e.replace(/^\./, '').toLowerCase()).filter(Boolean)
+      let lineComment = str(raw.lineComment)
+      if (lineComment === '') lineComment = '//'
+      let bc = Array.isArray(raw.blockComment) && raw.blockComment.length === 2
+        && typeof raw.blockComment[0] === 'string' && typeof raw.blockComment[1] === 'string'
+        && raw.blockComment[0] && raw.blockComment[1] ? [raw.blockComment[0], raw.blockComment[1]] : undefined
+      return {
+        id, label, extensions, caseInsensitive: raw.caseInsensitive === true, lineComment, blockComment: bc,
+        keywords: strList(raw.keywords), types: strList(raw.types), builtins: strList(raw.builtins),
+        rules: (Array.isArray(raw.rules) ? raw.rules : []).map(normalizeRule).filter(Boolean),
+        theme: normalizeTheme(raw.theme),
       }
-      return rules.filter(Boolean)
     }
-
-    function matchesAt(rule, line, index) {
+    function normalizeLanguages(raw) {
+      if (!isObject(raw)) return []
+      const list = Array.isArray(raw.languages) ? raw.languages : []
+      const seen = new Set(); const out = []
+      for (const entry of list) {
+        const lang = normalizeLanguage(entry)
+        if (lang && !seen.has(lang.id)) { seen.add(lang.id); out.push(lang) }
+      }
+      return out
+    }
+    function flagsFor(language, rule) {
+      let flags = rule.flags || 'g'
+      if (!flags.includes('g')) flags += 'g'
+      if (language.caseInsensitive && !flags.includes('i')) flags += 'i'
+      return flags
+    }
+    function compileLanguage(language) {
+      const rules = []
+      const baseFlags = language.caseInsensitive ? 'gi' : 'g'
+      const push = (type, source, flags) => { try { rules.push({ type, regex: new RegExp(source, flags || baseFlags) }) } catch (_e) {} }
+      if (language.keywords.length > 0) push('keyword', '\\b(?:' + words(language.keywords) + ')\\b')
+      if (language.types.length > 0) push('type', '\\b(?:' + words(language.types) + ')\\b')
+      if (language.builtins.length > 0) push('builtin', '\\b(?:' + words(language.builtins) + ')\\b(?=\\s*\\()')
+      for (const rule of language.rules) {
+        try { rules.push({ type: rule.type, regex: new RegExp(rule.pattern, flagsFor(language, rule)) }) } catch (_e) {}
+      }
+      return rules
+    }
+    function matchAt(rule, text, index) {
       rule.regex.lastIndex = index
-      const m = rule.regex.exec(line)
-      return m !== null && m.index === index && m[0].length > 0 ? m[0] : null
+      const m = rule.regex.exec(text)
+      return m && m.index === index && m[0].length > 0 ? m[0] : null
     }
-    function tokenizeLine(line, rules, state) {
-      const commentStyle = { color: COLOR_BY_TYPE.comment }
+    function tokenizeLine(line, language, compiled, state) {
       const runs = []
       let cursor = 0
+      const bc = language.blockComment
+      const cc = language.theme.comment
       while (cursor < line.length) {
-        if (state.inBlock) {
-          const end = line.indexOf('*/', cursor)
-          if (end < 0) {
-            runs.push({ text: line.slice(cursor), style: commentStyle })
-            cursor = line.length
-            break
-          }
-          runs.push({ text: line.slice(cursor, end + 2), style: commentStyle })
-          state.inBlock = false
-          cursor = end + 2
-          continue
+        if (state.inBlock && bc) {
+          const end = line.indexOf(bc[1], cursor)
+          if (end < 0) { runs.push({ text: line.slice(cursor), color: cc }); cursor = line.length; break }
+          runs.push({ text: line.slice(cursor, end + bc[1].length), color: cc }); state.inBlock = false; cursor = end + bc[1].length; continue
         }
-        if (line.startsWith('/*', cursor)) {
-          const end = line.indexOf('*/', cursor + 2)
-          if (end < 0) {
-            runs.push({ text: line.slice(cursor), style: commentStyle })
-            state.inBlock = true
-            cursor = line.length
-            break
-          }
-          runs.push({ text: line.slice(cursor, end + 2), style: commentStyle })
-          cursor = end + 2
-          continue
+        if (bc && line.startsWith(bc[0], cursor)) {
+          const end = line.indexOf(bc[1], cursor + bc[0].length)
+          if (end < 0) { runs.push({ text: line.slice(cursor), color: cc }); state.inBlock = true; cursor = line.length; break }
+          runs.push({ text: line.slice(cursor, end + bc[1].length), color: cc }); cursor = end + bc[1].length; continue
         }
-        let best = null, bestRule = null
-        for (const rule of rules) {
-          const text = matchesAt(rule, line, cursor)
-          if (text !== null) { best = text; bestRule = rule; break }
+        if (language.lineComment && line.startsWith(language.lineComment, cursor)) {
+          runs.push({ text: line.slice(cursor), color: cc }); cursor = line.length; break
+        }
+        let best = null, bestType = null
+        for (const rule of compiled) {
+          const text = matchAt(rule, line, cursor)
+          if (text !== null) { best = text; bestType = rule.type; break }
         }
         if (best === null) {
           let end = cursor + 1
           while (end < line.length) {
             let hit = false
-            if (line.startsWith('/*', end)) { hit = true }
-            if (!hit) for (const rule of rules) { if (matchesAt(rule, line, end) !== null) { hit = true; break } }
+            if (bc && line.startsWith(bc[0], end)) hit = true
+            if (!hit && language.lineComment && line.startsWith(language.lineComment, end)) hit = true
+            if (!hit) for (const rule of compiled) { if (matchAt(rule, line, end) !== null) { hit = true; break } }
             if (hit) break
             end += 1
           }
-          runs.push({ text: line.slice(cursor, end), style: { color: COLOR_BY_TYPE.plain } })
-          cursor = end
+          runs.push({ text: line.slice(cursor, end), color: language.theme.plain }); cursor = end
         } else {
-          runs.push({ text: best, style: { color: COLOR_BY_TYPE[bestRule.type] || COLOR_BY_TYPE.plain } })
-          cursor += best.length
+          runs.push({ text: best, color: language.theme[bestType] || language.theme.plain }); cursor += best.length
         }
       }
-      return runs.length > 0 ? runs : [{ text: '', style: { color: COLOR_BY_TYPE.plain } }]
+      return runs.length > 0 ? runs : [{ text: '', color: language.theme.plain }]
     }
-    function tokenize(code, rules) {
-      const lines = code.split('\n').map(line => line.replace(/\r$/, ''))
+    function tokenize(code, language) {
+      const compiled = compileLanguage(language)
+      const lines = String(code).split('\n').map(line => line.replace(/\r$/, ''))
       if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
       const state = { inBlock: false }
-      return lines.map(line => tokenizeLine(line, rules, state))
+      return lines.map(line => tokenizeLine(line, language, compiled, state))
     }
 
-    /* ------------------------------------------------------------------ *
-     * Styles: reuse the shiki token palette; keep geometry close to the
-     * built-in code preview (gutter + monospace) without importing its CSS.
-     * ------------------------------------------------------------------ */
+    /* ================================================================== *
+     * rules.js (inlined: built-in language presets)
+     * ================================================================== */
+    const PRESETS = [
+      {
+        id: 'rio', label: 'Rio', extensions: ['rio'], caseInsensitive: false, lineComment: '//', blockComment: ['/*', '*/'],
+        keywords: ['fun', 'ret', 'return', 'var', 'const', 'if', 'elif', 'else', 'while', 'until', 'for', 'break', 'continue', 'try', 'catch', 'finally', 'throw', 'scope', 'spawn', 'lock', 'class', 'struct', 'ctor', 'this', 'super', 'import', 'static', 'as', 'in', 'new', 'true', 'false'],
+        types: ['int', 'i32', 'float', 'bool', 'char', 'str', 'ptr', 'null', 'list', 'dict', 'series', 'Body', 'Content', 'Ref', 'Mut', 'Take', 'R', 'Pool', 'Link', 'Locked', 'Atomic', 'Chan'],
+        builtins: ['sout', 'serr', 'soutv', 'clone', 'breakpoint', 'size', 'main'],
+        rules: [
+          { name: 'string', type: 'string', pattern: '"(?:\\\\.|[^"\\\\\\n])*"?', flags: 'g' },
+          { name: 'string', type: 'string', pattern: "'(?:\\\\.|[^'\\\\\\n])*'?", flags: 'g' },
+          { name: 'number', type: 'number', pattern: '\\b(?:0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b', flags: 'g' },
+          { name: 'function', type: 'function', pattern: '\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()', flags: 'g' },
+          { name: 'operator', type: 'operator', pattern: '=>|==|!=|>=|<=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|\\+\\+|--|->|[-+*/%=<>!&|^~?:]', flags: 'g' },
+          { name: 'punctuation', type: 'punctuation', pattern: '[{}\\[\\]();,.]', flags: 'g' },
+        ],
+      },
+      {
+        id: 'javascript', label: 'JavaScript', extensions: ['js', 'jsx', 'mjs', 'cjs'], caseInsensitive: false, lineComment: '//', blockComment: ['/*', '*/'],
+        keywords: ['const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'break', 'continue', 'class', 'extends', 'new', 'this', 'super', 'import', 'export', 'from', 'default', 'async', 'await', 'try', 'catch', 'finally', 'throw', 'typeof', 'instanceof', 'in', 'of', 'yield', 'delete', 'void', 'static', 'get', 'set', 'true', 'false', 'null', 'undefined'],
+        types: [], builtins: ['console', 'Math', 'JSON', 'Object', 'Array', 'String', 'Number', 'Boolean', 'Promise', 'Map', 'Set'],
+        rules: [
+          { name: 'template', type: 'string', pattern: '`(?:\\\\.|[^`\\\\])*`', flags: 'g' },
+          { name: 'string', type: 'string', pattern: '"(?:\\\\.|[^"\\\\\\n])*"?', flags: 'g' },
+          { name: 'string', type: 'string', pattern: "'(?:\\\\.|[^'\\\\\\n])*'?", flags: 'g' },
+          { name: 'number', type: 'number', pattern: '\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b', flags: 'g' },
+          { name: 'function', type: 'function', pattern: '\\b[A-Za-z_$][\\w$]*(?=\\s*\\()', flags: 'g' },
+          { name: 'operator', type: 'operator', pattern: '=>|===|!==|==|!=|>=|<=|&&|\\|\\||\\?\\?|\\+\\+|--|[-+*/%=<>!&|^~?:]', flags: 'g' },
+          { name: 'punctuation', type: 'punctuation', pattern: '[{}\\[\\]();,.]', flags: 'g' },
+        ],
+      },
+      {
+        id: 'python', label: 'Python', extensions: ['py', 'pyw'], caseInsensitive: false, lineComment: '#', blockComment: undefined,
+        keywords: ['def', 'class', 'return', 'if', 'elif', 'else', 'for', 'while', 'in', 'not', 'and', 'or', 'is', 'pass', 'break', 'continue', 'import', 'from', 'as', 'with', 'try', 'except', 'finally', 'raise', 'yield', 'lambda', 'global', 'nonlocal', 'assert', 'del', 'True', 'False', 'None', 'async', 'await'],
+        types: ['int', 'float', 'str', 'bool', 'list', 'dict', 'set', 'tuple', 'bytes', 'object'],
+        builtins: ['print', 'len', 'range', 'open', 'self', 'super', 'enumerate', 'zip', 'map', 'filter'],
+        rules: [
+          { name: 'string', type: 'string', pattern: '[rubfRUBF]{0,2}(?:"""[\\s\\S]*?"""|\'\'\'[\\s\\S]*?\'\'\'|"(?:\\\\.|[^"\\\\\\n])*"?|\'(?:\\\\.|[^\'\\\\\\n])*\'?)', flags: 'g' },
+          { name: 'number', type: 'number', pattern: '\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b', flags: 'g' },
+          { name: 'decorator', type: 'link', pattern: '@[A-Za-z_][\\w.]*', flags: 'g' },
+          { name: 'function', type: 'function', pattern: '\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()', flags: 'g' },
+          { name: 'operator', type: 'operator', pattern: '==|!=|>=|<=|\\*\\*|//|->|:=|\\+=|-=|\\*=|/=|,|[-+*/%=<>!&|^~]', flags: 'g' },
+          { name: 'punctuation', type: 'punctuation', pattern: '[{}\\[\\]();,.:]', flags: 'g' },
+        ],
+      },
+      {
+        id: 'json', label: 'JSON', extensions: ['json', 'jsonc'], caseInsensitive: false, lineComment: '//', blockComment: ['/*', '*/'],
+        keywords: ['true', 'false', 'null'], types: [], builtins: [],
+        rules: [
+          { name: 'key', type: 'property', pattern: '"(?:\\\\.|[^"\\\\])*"(?=\\s*:)', flags: 'g' },
+          { name: 'string', type: 'string', pattern: '"(?:\\\\.|[^"\\\\\\n])*"?', flags: 'g' },
+          { name: 'number', type: 'number', pattern: '-?\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b', flags: 'g' },
+          { name: 'punctuation', type: 'punctuation', pattern: '[{}\\[\\],:]', flags: 'g' },
+        ],
+      },
+      {
+        id: 'shell', label: 'Shell', extensions: ['sh', 'bash', 'zsh'], caseInsensitive: false, lineComment: '#', blockComment: undefined,
+        keywords: ['if', 'then', 'else', 'elif', 'fi', 'for', 'in', 'do', 'done', 'while', 'case', 'esac', 'function', 'return', 'export', 'local', 'source', 'echo', 'cd', 'set'],
+        types: [], builtins: ['grep', 'sed', 'awk', 'cat', 'ls', 'cp', 'mv', 'rm', 'mkdir', 'printf'],
+        rules: [
+          { name: 'variable', type: 'constant', pattern: '\\$\\{?[A-Za-z_][\\w]*\\}?', flags: 'g' },
+          { name: 'string', type: 'string', pattern: '"(?:\\\\.|[^"\\\\\\n])*"?|\'(?:[^\']*)\'?', flags: 'g' },
+          { name: 'number', type: 'number', pattern: '\\b\\d+\\b', flags: 'g' },
+          { name: 'operator', type: 'operator', pattern: '&&|\\|\\||>>|<<|[-+*/%=<>!|&]', flags: 'g' },
+          { name: 'punctuation', type: 'punctuation', pattern: '[{};\\[\\]()]', flags: 'g' },
+        ],
+      },
+    ]
+    function freshPresets() { return JSON.parse(JSON.stringify(PRESETS)) }
+
+    /* ================================================================== *
+     * State store: config seed + localStorage, observed by React + renderer.
+     * ================================================================== */
+    const ID = '@restregular/dsh-syntax-highlight'
+    const NS = 'dshSyntaxHighlight'
+    const STORAGE_KEY = 'dsh-syntax-highlight/languages/v1'
+    const PAGE_KIND = 'dsh-syntax-highlight-settings'
+    const listeners = new Set()
+    let languages = freshPresets()
+
+    function readStorage() {
+      try {
+        const raw = (typeof localStorage !== 'undefined') ? localStorage.getItem(STORAGE_KEY) : null
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          const list = normalizeLanguages(parsed)
+          if (list.length > 0) return list
+        }
+      } catch (_e) {}
+      return null
+    }
+    function persist() {
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify({ languages }))
+      } catch (_e) {}
+      for (const fn of listeners) { try { fn() } catch (_e) {} }
+      rebuildPreviews()
+    }
+    function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) }
+    function getLanguages() { return languages }
+
+    /* ================================================================== *
+     * Styles (package-owned <style>, disposed on unload)
+     * ================================================================== */
     const CSS = `
-.dsh-sh-rio {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  font: var(--dsw-font-markdown-code-block);
-  color: var(--dsw-alias-label-primary);
-  background: transparent;
-}
-.dsh-sh-rio-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex: 0 0 auto;
-  padding: 10px 18px 8px 22px;
-  color: var(--dsw-alias-label-secondary);
-  font: 11px/18px var(--dsw-font-family);
-}
-.dsh-sh-rio-lang {
-  color: var(--dsw-alias-label-tertiary);
-  font-family: var(--ds-font-family-code);
-  font-size: 11px;
-  line-height: 18px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dsh-sh-rio-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-.dsh-sh-rio-copy {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--dsw-radius-sm);
-  color: var(--dsw-alias-label-secondary);
-  background: transparent;
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .dsh-sh-rio-copy:hover { background: var(--dsw-alias-interactive-bg-hover); }
-}
-.dsh-sh-rio-copy:focus-visible {
-  outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-.dsh-sh-rio-scroll {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-  overflow: auto;
-}
-.dsh-sh-rio-code {
-  padding: 16px;
-  margin: 0;
-  font: inherit;
-  white-space: pre;
-  word-break: normal;
-  overflow-wrap: normal;
-}
-.dsh-sh-rio[data-wrap="true"] .dsh-sh-rio-code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.dsh-sh-rio-line {
-  position: relative;
-  display: block;
-  min-height: 1lh;
-  padding-inline-start: calc(var(--dsh-sh-rio-num-width) + 12px);
-  white-space: var(--dsh-sh-rio-ws, pre);
-}
-.dsh-sh-rio[data-wrap="true"] .dsh-sh-rio-line {
-  --dsh-sh-rio-ws: pre-wrap;
-}
-.dsh-sh-rio-line::before {
-  content: attr(data-line);
-  position: absolute;
-  inset-inline-start: 0;
-  width: var(--dsh-sh-rio-num-width);
-  color: var(--dsw-alias-label-tertiary);
-  text-align: end;
-  user-select: none;
-}
+.dsh-sh-root{display:flex;flex-direction:column;flex:1 1 auto;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;font:var(--dsw-font-markdown-code-block);color:var(--dsw-alias-label-primary);background:transparent}
+.dsh-sh-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto;padding:10px 18px 8px 22px;color:var(--dsw-alias-label-secondary);font:11px/18px var(--dsw-font-family)}
+.dsh-sh-lang{font-family:var(--ds-font-family-code);font-size:11px;line-height:18px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-sh-actions{display:flex;align-items:center;gap:4px;flex:none}
+.dsh-sh-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary);background:transparent;cursor:pointer}
+@media (hover:hover){.dsh-sh-iconbtn:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dsh-sh-iconbtn:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.dsh-sh-scroll{position:relative;flex:1 1 auto;min-height:0;min-width:0;overflow:auto}
+.dsh-sh-code{padding:16px;margin:0;font:inherit;white-space:pre;word-break:normal;overflow-wrap:normal}
+.dsh-sh-root[data-wrap="true"] .dsh-sh-code{white-space:pre-wrap;overflow-wrap:anywhere}
+.dsh-sh-line{position:relative;display:block;min-height:1lh;padding-inline-start:calc(var(--dsh-sh-num-width) + 12px);white-space:var(--dsh-sh-ws,pre)}
+.dsh-sh-root[data-wrap="true"] .dsh-sh-line{--dsh-sh-ws:pre-wrap}
+.dsh-sh-line::before{content:attr(data-line);position:absolute;inset-inline-start:0;width:var(--dsh-sh-num-width);color:var(--dsw-alias-label-tertiary);text-align:end;user-select:none}
+/* management page */
+.dsh-sh-page{display:flex;flex-direction:column;height:100%;min-height:0;gap:12px;padding:16px;overflow-y:auto;font:13px/1.5 var(--dsw-font-family);color:var(--dsw-alias-label-primary)}
+.dsh-sh-page h2{margin:0;font-size:15px;font-weight:600}
+.dsh-sh-page h3{margin:0 0 6px;font-size:13px;font-weight:600}
+.dsh-sh-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dsh-sh-grow{flex:1 1 auto;min-width:0}
+.dsh-sh-muted{color:var(--dsw-alias-label-tertiary);font-size:11px}
+.dsh-sh-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:0 10px;border:1px solid var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg);cursor:pointer;font:inherit}
+@media (hover:hover){.dsh-sh-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dsh-sh-btn:focus-visible{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
+.dsh-sh-btn.primary{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-text-on-accent,var(--dsw-alias-label-primary));border-color:transparent}
+.dsh-sh-btn.danger{color:var(--dsw-alias-state-error,var(--dsw-alias-label-primary))}
+.dsh-sh-input,.dsh-sh-select,.dsh-sh-textarea{box-sizing:border-box;width:100%;padding:5px 8px;border:1px solid var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg);color:var(--dsw-alias-label-primary);font:inherit}
+.dsh-sh-textarea{resize:vertical;min-height:56px;font-family:var(--ds-font-family-code,var(--dsw-font-family));font-size:12px}
+.dsh-sh-input:focus,.dsh-sh-select:focus,.dsh-sh-textarea:focus{outline:1px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:0}
+.dsh-sh-card{border:1px solid var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-md,var(--dsw-radius-sm));padding:10px 12px}
+.dsh-sh-list{display:flex;flex-direction:column;gap:6px}
+.dsh-sh-langrow{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-sm);cursor:pointer}
+@media (hover:hover){.dsh-sh-langrow:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dsh-sh-langrow.active{border-color:var(--dsw-alias-state-business-primary)}
+.dsh-sh-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dsh-sh-field label{font-size:11px;color:var(--dsw-alias-label-secondary)}
+.dsh-sh-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dsh-sh-rulegrid{display:grid;grid-template-columns:1fr 110px 2fr 70px 26px;gap:6px;align-items:center}
+.dsh-sh-swatches{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.dsh-sh-swatch{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-secondary)}
+.dsh-sh-swatch input[type=text]{flex:1 1 auto;min-width:0;padding:3px 6px;border:1px solid var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg);color:var(--dsw-alias-label-primary);font:inherit}
+.dsh-sh-preview{border:1px solid var(--dsw-alias-divider,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-sm);padding:10px 12px;background:var(--dsw-alias-interactive-bg);font:var(--dsw-font-markdown-code-block);white-space:pre;overflow:auto;max-height:180px}
+.dsh-sh-msg{font-size:11px;color:var(--dsw-alias-state-success,var(--dsw-alias-label-secondary))}
+.dsh-sh-err{font-size:11px;color:var(--dsw-alias-state-error,var(--dsw-alias-label-secondary))}
 `
-    let disposeCss
+    let styleEl
+    function installStyles() {
+      if (typeof document === 'undefined') return () => {}
+      styleEl = document.createElement('style')
+      styleEl.setAttribute('data-dsh-syntax-highlight', '')
+      styleEl.textContent = CSS
+      document.head.appendChild(styleEl)
+      return () => { if (styleEl) styleEl.remove() }
+    }
 
     const COPY_ICON = h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
       h('rect', { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.2 }),
-      h('path', { d: 'M3.5 10.5V3.9c0-.5.4-.9.9-.9h6.1', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round' })
-    )
+      h('path', { d: 'M3.5 10.5V3.9c0-.5.4-.9.9-.9h6.1', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round' }))
     const CHECK_ICON = h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
-      h('path', { d: 'M3 8.5 6.4 12 13 4.8', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })
-    )
+      h('path', { d: 'M3 8.5 6.4 12 13 4.8', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }))
 
-    /** The Rio code body. Reads only owner props; no private DSH internals. */
-    function RioBody(props) {
-      const { content, wrap, scrollportRef, t } = props
+    /* ================================================================== *
+     * Code preview body: pick the language by file extension at render time.
+     * ================================================================== */
+    function languageForPath(path, list) {
+      const name = String(path || '').toLowerCase()
+      const dot = name.lastIndexOf('.')
+      if (dot < 0) return undefined
+      const ext = name.slice(dot + 1)
+      let best, bestLen = 0
+      for (const lang of list) {
+        for (const candidate of lang.extensions) {
+          const c = candidate.toLowerCase()
+          if ((ext === c || name.endsWith('.' + c)) && c.length > bestLen) { best = lang; bestLen = c.length }
+        }
+      }
+      return best
+    }
+
+    function useLanguages() {
+      const [, force] = useState(0)
+      useEffect(() => subscribe(() => force(n => n + 1)), [])
+      return getLanguages()
+    }
+
+    function CodeBody(props) {
+      const { content, wrap, scrollportRef, resourceAddress, t } = props
+      const langs = useLanguages()
       const text = content && content.kind === 'text' ? content.text : ''
-      const rules = useMemo(() => buildRules(extraRules), [])
-      const lines = useMemo(() => tokenize(text, rules), [text, rules])
+      const lang = useMemo(() => languageForPath(resourceAddress, langs), [resourceAddress, langs])
+      const lines = useMemo(() => lang ? tokenize(text, lang) : [], [text, lang])
       const [copied, setCopied] = useState(false)
-
       const onCopy = useCallback(() => {
         try {
           const nav = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
-          if (nav && nav.writeText) {
-            nav.writeText(text).then(() => {
-              setCopied(true)
-              setTimeout(() => setCopied(false), 1000)
-            }, () => {})
-          }
-        } catch (_e) { /* clipboard unavailable */ }
+          if (nav && nav.writeText) nav.writeText(text).then(() => {
+            setCopied(true); setTimeout(() => setCopied(false), 1000)
+          }, () => {})
+        } catch (_e) {}
       }, [text])
-
+      if (!lang) return null
       const numWidth = Math.max(2, String(lines.length).length) + 'ch'
-      const codeChildren = lines.map((line, i) =>
-        h('div', { key: i, className: 'dsh-sh-rio-line line', 'data-line': String(i + 1) },
-          line.map((run, j) => h('span', { key: j, style: run.style }, run.text)))
-      )
-
-      return h('div', { className: 'dsh-sh-rio', 'data-wrap': wrap ? 'true' : 'false' },
-        h('div', { className: 'dsh-sh-rio-header' },
-          h('span', { className: 'dsh-sh-rio-lang' }, 'rio'),
-          h('div', { className: 'dsh-sh-rio-actions' },
+      return h('div', { className: 'dsh-sh-root', 'data-wrap': wrap ? 'true' : 'false', 'data-dsh-sh-language': lang.id },
+        h('div', { className: 'dsh-sh-header' },
+          h('span', { className: 'dsh-sh-lang' }, lang.label),
+          h('div', { className: 'dsh-sh-actions' },
             h('button', {
-              type: 'button',
-              className: 'dsh-sh-rio-copy',
+              type: 'button', className: 'dsh-sh-iconbtn',
               'aria-label': copied ? (t && t('copied') ? t('copied') : 'Copied') : (t && t('copy') ? t('copy') : 'Copy'),
               title: copied ? (t && t('copied') ? t('copied') : 'Copied') : (t && t('copy') ? t('copy') : 'Copy'),
               onClick: onCopy,
             }, copied ? CHECK_ICON : COPY_ICON)
           )
         ),
-        h('div', { className: 'dsh-sh-rio-scroll', ref: scrollportRef, 'data-code-block-content': '' },
-          h('pre', { className: 'dsh-sh-rio-code', style: { '--dsh-sh-rio-num-width': numWidth } }, codeChildren)
+        h('div', { className: 'dsh-sh-scroll', ref: scrollportRef, 'data-code-block-content': '' },
+          h('pre', { className: 'dsh-sh-code', style: { '--dsh-sh-num-width': numWidth } },
+            lines.map((line, i) => h('div', { key: i, className: 'dsh-sh-line line', 'data-line': String(i + 1) },
+              line.map((run, j) => h('span', { key: j, style: { color: run.color } }, run.text)))))
         )
       )
     }
 
-    let extraRules = []
+    /* ================================================================== *
+     * Management page: create / edit languages, rules, and theme colors.
+     * ================================================================== */
+    function blankLanguage(id) {
+      return normalizeLanguage({
+        id: id || '', label: '', extensions: [], caseInsensitive: false, lineComment: '//',
+        keywords: [], types: [], builtins: [], rules: [], theme: {},
+      })
+    }
 
-    return {
-      inject: ['slots', 'locale', 'documentPreviews'],
-      apply(ctx, config) {
-        // Volatile synced config reaches the browser once at activation.
-        if (config && config.customRules && typeof config.customRules.get === 'function') {
-          const value = config.customRules.get()
-          extraRules = Array.isArray(value) ? value : []
+    function SettingsPage(props) {
+      const { t, useTabInfo, tab } = props
+      const langs = useLanguages()
+      const [selectedId, setSelectedId] = useState(() => langs[0] ? langs[0].id : '')
+      const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(langs.find(l => l.id === selectedId) || blankLanguage())))
+      const [msg, setMsg] = useState('')
+      const [err, setErr] = useState('')
+      const fileRef = useRef(null)
+
+      const selected = langs.find(l => l.id === selectedId)
+      useEffect(() => {
+        if (selected && selectedId === draft.id) return
+        const next = langs[0]
+        if (next) { setSelectedId(next.id); setDraft(JSON.parse(JSON.stringify(next))) }
+      }, [langs])
+
+      const select = (lang) => {
+        setSelectedId(lang.id)
+        setDraft(JSON.parse(JSON.stringify(lang)))
+        setMsg(''); setErr('')
+      }
+      const newLanguage = () => {
+        let n = 1, id = 'language' + n
+        while (langs.some(l => l.id === id)) { n++; id = 'language' + n }
+        const fresh = blankLanguage(id)
+        fresh.label = 'New language'
+        setSelectedId(id); setDraft(fresh); setMsg(''); setErr('')
+      }
+      const duplicate = () => {
+        let n = 1, id = draft.id + '-copy' + n
+        while (langs.some(l => l.id === id)) { n++; id = draft.id + '-copy' + n }
+        const copy = JSON.parse(JSON.stringify(draft)); copy.id = id; copy.label = copy.label + ' copy'
+        setSelectedId(id); setDraft(copy); setMsg(''); setErr('')
+      }
+      const save = () => {
+        const normalized = normalizeLanguage(draft)
+        if (!normalized) { setErr('Invalid language: id is required.'); return }
+        if (normalized.extensions.length === 0) { setErr('Add at least one file extension.'); return }
+        const next = langs.filter(l => l.id !== normalized.id).concat([normalized])
+        languages = next
+        setSelectedId(normalized.id); setDraft(JSON.parse(JSON.stringify(normalized)))
+        persist(); setMsg('Saved. Highlighting updates immediately.'); setErr('')
+      }
+      const remove = () => {
+        if (!selected) return
+        const next = langs.filter(l => l.id !== selected.id)
+        languages = next
+        persist()
+        if (next[0]) { setSelectedId(next[0].id); setDraft(JSON.parse(JSON.stringify(next[0]))) }
+        else { setSelectedId(''); setDraft(blankLanguage()) }
+        setMsg('Language removed.'); setErr('')
+      }
+      const setField = (key, value) => setDraft(d => ({ ...d, [key]: value }))
+      const setWordList = (key, value) => setDraft(d => ({ ...d, [key]: value.split(/[\s,]+/).filter(Boolean) }))
+      const setTheme = (type, value) => setDraft(d => ({ ...d, theme: { ...d.theme, [type]: value } }))
+
+      const applyPresetTheme = (name) => {
+        const base = BUILTIN_THEMES[name]
+        if (!base) return
+        setDraft(d => ({ ...d, theme: { ...base } }))
+      }
+      const [sample, setSample] = useState('// sample\nfun main() {\n  var x = 42\n  sout("hello")\n}')
+      const previewLines = useMemo(() => {
+        const normalized = normalizeLanguage(draft)
+        return normalized ? tokenize(sample, normalized) : []
+      }, [draft, sample])
+
+      const exportJson = () => {
+        const blob = new Blob([JSON.stringify({ languages }, null, 2)], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url; a.download = 'dsh-syntax-highlight.json'; a.click()
+        URL.revokeObjectURL(url)
+      }
+      const importJson = (file) => {
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result))
+            const list = normalizeLanguages(parsed)
+            if (list.length === 0) { setErr('No valid languages found in file.'); return }
+            languages = list
+            persist()
+            setSelectedId(list[0].id); setDraft(JSON.parse(JSON.stringify(list[0])))
+            setMsg('Imported ' + list.length + ' language(s).'); setErr('')
+          } catch (e) { setErr('Import failed: ' + (e instanceof Error ? e.message : String(e))) }
         }
-        const style = document.createElement('style')
-        style.setAttribute('data-dsh-syntax-highlight', '')
-        style.textContent = CSS
-        document.head.appendChild(style)
-        ctx.effect(() => () => style.remove(), 'dsh-syntax-highlight: styles')
+        reader.readAsText(file)
+      }
+      const resetBuiltins = () => {
+        languages = freshPresets()
+        persist()
+        setSelectedId(languages[0].id); setDraft(JSON.parse(JSON.stringify(languages[0])))
+        setMsg('Restored built-in languages.'); setErr('')
+      }
 
-        ctx.effect(() => ctx.locale.register(NS, {
-          zh: { title: 'Rio 代码', copy: '复制', copied: '已复制' },
-          en: { title: 'Rio code', copy: 'Copy', copied: 'Copied' },
-        }), 'dsh-syntax-highlight: dictionaries')
+      const renderRule = (rule, i) => h('div', { className: 'dsh-sh-rulegrid', key: i },
+        h('input', { className: 'dsh-sh-input', value: rule.name || '', placeholder: 'name',
+          onChange: e => setDraft(d => ({ ...d, rules: d.rules.map((r, j) => j === i ? { ...r, name: e.target.value } : r) })) }),
+        h('select', { className: 'dsh-sh-select', value: rule.type || 'keyword',
+          onChange: e => setDraft(d => ({ ...d, rules: d.rules.map((r, j) => j === i ? { ...r, type: e.target.value } : r) })) },
+          TOKEN_TYPES.map(type => h('option', { key: type, value: type }, type))),
+        h('input', { className: 'dsh-sh-input', value: rule.pattern || '', placeholder: 'regex source',
+          onChange: e => setDraft(d => ({ ...d, rules: d.rules.map((r, j) => j === i ? { ...r, pattern: e.target.value } : r) })) }),
+        h('input', { className: 'dsh-sh-input', value: rule.flags || 'g', placeholder: 'flags',
+          onChange: e => setDraft(d => ({ ...d, rules: d.rules.map((r, j) => j === i ? { ...r, flags: e.target.value } : r) })) }),
+        h('button', { type: 'button', className: 'dsh-sh-btn danger', title: 'Remove rule',
+          onClick: () => setDraft(d => ({ ...d, rules: d.rules.filter((_r, j) => j !== i) })) }, '×')
+      )
 
-        ctx.effect(() => ctx.documentPreviews.register({
+      return h('div', { className: 'dsh-sh-page' },
+        h('h2', null, (t && t('title') ? t('title') : 'Syntax highlight')),
+        h('p', { className: 'dsh-sh-muted' }, (t && t('hint') ? t('hint') : 'Create languages, edit tokens and colors. Changes apply immediately.')),
+
+        h('div', { className: 'dsh-sh-row' },
+          h('button', { type: 'button', className: 'dsh-sh-btn primary', onClick: newLanguage }, '+ New language'),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: duplicate, disabled: !selected }, 'Duplicate'),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: save }, 'Save'),
+          h('button', { type: 'button', className: 'dsh-sh-btn danger', onClick: remove, disabled: !selected }, 'Delete'),
+          h('span', { className: 'dsh-sh-grow' }),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: exportJson }, 'Export'),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => fileRef.current && fileRef.current.click() }, 'Import'),
+          h('input', { ref: fileRef, type: 'file', accept: '.json', style: { display: 'none' },
+            onChange: e => { importJson(e.target.files && e.target.files[0]); e.target.value = '' } }),
+          h('button', { type: 'button', className: 'dsh-sh-btn', onClick: resetBuiltins }, 'Reset')
+        ),
+        msg ? h('div', { className: 'dsh-sh-msg' }, msg) : null,
+        err ? h('div', { className: 'dsh-sh-err' }, err) : null,
+
+        h('div', { className: 'dsh-sh-grid' },
+          h('div', { className: 'dsh-sh-card' },
+            h('h3', null, 'Languages'),
+            h('div', { className: 'dsh-sh-list' }, langs.map(lang => h('div', {
+              key: lang.id,
+              className: 'dsh-sh-langrow' + (lang.id === selectedId ? ' active' : ''),
+              onClick: () => select(lang),
+            },
+              h('span', { className: 'dsh-sh-grow' }, lang.label),
+              h('span', { className: 'dsh-sh-muted' }, lang.extensions.map(e => '.' + e).join(' '))
+            )))
+          ),
+          h('div', { className: 'dsh-sh-card' },
+            h('h3', null, 'Language details'),
+            h('div', { className: 'dsh-sh-field' },
+              h('label', null, 'Id'),
+              h('input', { className: 'dsh-sh-input', value: draft.id, placeholder: 'my-lang',
+                onChange: e => setField('id', e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '')) })),
+            h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
+              h('label', null, 'Label'),
+              h('input', { className: 'dsh-sh-input', value: draft.label, placeholder: 'My language',
+                onChange: e => setField('label', e.target.value) })),
+            h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
+              h('label', null, 'Extensions (comma or space)'),
+              h('input', { className: 'dsh-sh-input', value: draft.extensions.join(', '), placeholder: 'foo, bar',
+                onChange: e => setField('extensions', e.target.value.split(/[\s,]+/).filter(Boolean).map(x => x.replace(/^\./, '').toLowerCase())) })),
+            h('div', { className: 'dsh-sh-grid', style: { marginTop: 8 } },
+              h('div', { className: 'dsh-sh-field' },
+                h('label', null, 'Line comment'),
+                h('input', { className: 'dsh-sh-input', value: draft.lineComment || '', placeholder: '//',
+                  onChange: e => setField('lineComment', e.target.value) })),
+              h('div', { className: 'dsh-sh-field' },
+                h('label', null, 'Block comment'),
+                h('input', { className: 'dsh-sh-input', value: (draft.blockComment || []).join(' '), placeholder: '/* */',
+                  onChange: e => { const parts = e.target.value.split(/\s+/).filter(Boolean); setField('blockComment', parts.length >= 2 ? [parts[0], parts[1]] : undefined) } }))
+            ),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11 } },
+              h('input', { type: 'checkbox', checked: draft.caseInsensitive,
+                onChange: e => setField('caseInsensitive', e.target.checked) }), 'Case insensitive')
+          )
+        ),
+
+        h('div', { className: 'dsh-sh-grid' },
+          h('div', { className: 'dsh-sh-card' },
+            h('h3', null, 'Keywords / types / builtins'),
+            h('div', { className: 'dsh-sh-field' },
+              h('label', null, 'Keywords'),
+              h('textarea', { className: 'dsh-sh-textarea', value: draft.keywords.join(' '),
+                onChange: e => setWordList('keywords', e.target.value) })),
+            h('div', { className: 'dsh-sh-field', style: { marginTop: 6 } },
+              h('label', null, 'Types'),
+              h('textarea', { className: 'dsh-sh-textarea', value: draft.types.join(' '),
+                onChange: e => setWordList('types', e.target.value) })),
+            h('div', { className: 'dsh-sh-field', style: { marginTop: 6 } },
+              h('label', null, 'Builtins'),
+              h('textarea', { className: 'dsh-sh-textarea', value: draft.builtins.join(' '),
+                onChange: e => setWordList('builtins', e.target.value) }))
+          ),
+          h('div', { className: 'dsh-sh-card' },
+            h('div', { className: 'dsh-sh-row' },
+              h('h3', { className: 'dsh-sh-grow' }, 'Token rules'),
+              h('button', { type: 'button', className: 'dsh-sh-btn',
+                onClick: () => setDraft(d => ({ ...d, rules: d.rules.concat([{ name: '', type: 'keyword', pattern: '', flags: 'g' }]) })) }, '+ Add rule')),
+            h('div', { className: 'dsh-sh-muted', style: { marginBottom: 6 } }, 'First match at each position wins. Regex flags default to g.'),
+            h('div', { className: 'dsh-sh-rulegrid', style: { marginBottom: 4 } },
+              h('span', { className: 'dsh-sh-muted' }, 'name'), h('span', { className: 'dsh-sh-muted' }, 'type'),
+              h('span', { className: 'dsh-sh-muted' }, 'pattern'), h('span', { className: 'dsh-sh-muted' }, 'flags'), h('span')),
+            draft.rules.map(renderRule)
+          )
+        ),
+
+        h('div', { className: 'dsh-sh-card' },
+          h('div', { className: 'dsh-sh-row' },
+            h('h3', { className: 'dsh-sh-grow' }, 'Highlight style'),
+            h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => applyPresetTheme('shiki') }, 'Shiki'),
+            h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => applyPresetTheme('github') }, 'GitHub'),
+            h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => applyPresetTheme('monokai') }, 'Monokai'),
+            h('button', { type: 'button', className: 'dsh-sh-btn', onClick: () => applyPresetTheme('dracula') }, 'Dracula')
+          ),
+          h('div', { className: 'dsh-sh-swatches' }, TOKEN_TYPES.map(type => h('div', { className: 'dsh-sh-swatch', key: type },
+            h('span', { style: { width: 78, flex: 'none' } }, type),
+            h('input', { type: 'text', value: draft.theme[type] || '', placeholder: 'var(--shiki-token-keyword)',
+              onChange: e => setTheme(type, e.target.value) })
+          )))
+        ),
+
+        h('div', { className: 'dsh-sh-card' },
+          h('div', { className: 'dsh-sh-row' },
+            h('h3', { className: 'dsh-sh-grow' }, 'Live preview'),
+            h('input', { className: 'dsh-sh-grow', value: sample, onChange: e => setSample(e.target.value) })),
+          h('pre', { className: 'dsh-sh-preview' },
+            previewLines.map((line, i) => h('div', { key: i },
+              line.map((run, j) => h('span', { key: j, style: { color: run.color } }, run.text)))))
+        )
+      )
+    }
+
+    /* ================================================================== *
+     * Preview registry: (re-)register one implementation per language.
+     * ================================================================== */
+    let ctxRef = null
+    let disposePreview
+    function rebuildPreviews() {
+      if (!ctxRef || !ctxRef.documentPreviews) return
+      if (disposePreview) { try { disposePreview() } catch (_e) {} disposePreview = undefined }
+      // One implementation claims the union of every configured extension; the
+      // body picks the language by file path at render time. This keeps the
+      // body slot stable while languages can be added/removed freely.
+      const extensions = []
+      const seen = new Set()
+      for (const lang of languages) {
+        for (const ext of lang.extensions) {
+          const e = String(ext).replace(/^\./, '').toLowerCase()
+          if (e && !seen.has(e)) { seen.add(e); extensions.push(e) }
+        }
+      }
+      if (extensions.length === 0) return
+      try {
+        disposePreview = ctxRef.documentPreviews.register({
           id: ID,
-          extensions: ['rio'],
+          extensions,
           priority: 'extension',
           title: () => {
-            const t = ctx.locale.bind(NS)
-            return t('title')
+            const langs = getLanguages()
+            return langs.length === 1 ? langs[0].label : 'Syntax highlight'
           },
           loading: 'text-pages',
           wrap: true,
           sourceLines: true,
-        }), 'dsh-syntax-highlight: .rio preview')
+        })
+      } catch (_e) { console.error('[syntax-highlight] preview registration failed', _e) }
+    }
 
+    /* ================================================================== *
+     * Plugin definition
+     * ================================================================== */
+    return {
+      inject: ['slots', 'locale', 'documentPreviews'],
+      apply(ctx, config) {
+        ctxRef = ctx
+        const disposeStyle = installStyles()
+        ctx.effect(() => disposeStyle, 'dsh-syntax-highlight: styles')
+
+        ctx.effect(() => ctx.locale.register(NS, {
+          zh: { title: '代码高亮', hint: '新建语言、编辑高亮规则与样式，改动即时生效。', copy: '复制', copied: '已复制', guide: '代码高亮设置', guideDesc: '自定义语言高亮与样式' },
+          en: { title: 'Syntax highlight', hint: 'Create languages, edit highlight rules and styles. Changes apply immediately.', copy: 'Copy', copied: 'Copied', guide: 'Syntax highlight settings', guideDesc: 'Customize language highlighting and styles' },
+        }), 'dsh-syntax-highlight: dictionaries')
+        const t = ctx.locale.bind(NS)
+
+        // Seed from Host config once; localStorage edits win afterwards.
+        const stored = readStorage()
+        if (stored) { languages = stored }
+        else if (config && config.languages && typeof config.languages.get === 'function') {
+          const seeded = normalizeLanguages(config.languages.get())
+          if (seeded.length > 0) languages = seeded
+        }
+        // Back-compat: old customRules appended to the Rio preset.
+        if (config && config.customRules && typeof config.customRules.get === 'function') {
+          const extra = config.customRules.get()
+          if (Array.isArray(extra) && extra.length > 0) {
+            const rio = languages.find(l => l.id === 'rio')
+            if (rio) rio.rules = rio.rules.concat(extra.map(normalizeRule).filter(Boolean))
+          }
+        }
+        rebuildPreviews()
+
+        // Code body slot: one stable key matching the preview implementation id.
         ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document', () => ctx.slots.register(
-          { name: 'sidebar.right.tab.document', key: ID, locale: NS }, RioBody,
-        )), 'dsh-syntax-highlight: .rio body')
+          { name: 'sidebar.right.tab.document', key: ID, locale: NS }, CodeBody,
+        )), 'dsh-syntax-highlight: code body')
+
+        // Management page as a right-sidebar tab: type + guide entry + body.
+        ctx.effect(() => {
+          const sidebar = ctx.get('sidebarRightTabs')
+          let disposeType
+          if (sidebar && typeof sidebar.register === 'function') {
+            disposeType = sidebar.register({
+              id: ID + '/settings',
+              kind: PAGE_KIND,
+              priority: 'extension',
+              title: () => t('guide'),
+              guide: [{ id: 'settings', order: 70, title: () => t('guide'), description: () => t('guideDesc') }],
+            })
+          }
+          const slotDispose = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
+            { name: 'sidebar.right.pane.tab', key: ID + '/settings', locale: NS }, SettingsPage,
+          ))
+          const disposeGuide = ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register(
+            { name: 'sidebar.right.tab.guide.entry', key: ID + '/settings', locale: NS },
+            (guideProps) => {
+              const info = guideProps.useTabInfo ? guideProps.useTabInfo() : undefined
+              return h('div', {
+                className: 'dsh-sh-langrow',
+                onClick: () => {
+                  try { info && info.tab.actions.openTab(PAGE_KIND, { replaceTab: true }) } catch (_e) {}
+                },
+              },
+                h('span', { style: { fontSize: 18, marginRight: 8 } }, '✦'),
+                h('span', { className: 'dsh-sh-grow' }, guideProps.title || t('guide')),
+                h('span', { className: 'dsh-sh-muted' }, guideProps.description || t('guideDesc'))
+              )
+            },
+          ))
+          return () => {
+            disposeGuide()
+            slotDispose()
+            if (disposeType) disposeType()
+          }
+        }, 'dsh-syntax-highlight: settings page')
       },
     }
   },

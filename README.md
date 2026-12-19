@@ -1,41 +1,27 @@
 # @restregular/dsh-syntax-highlight
 
-Rio language syntax highlighting for DeepSeek Harness's file browser / document preview, plus user-defined highlight rules.
+Multi-language syntax highlighting for DeepSeek Harness's file browser / document preview. Highlight any language — including your own — and edit the rules and styles yourself from a sidebar page.
 
-Rio is the language implemented by the [RCC compiler](https://github.com/rio-is-real/rcc).
+Rio presets come from the [RCC compiler](https://github.com/rio-is-real/rcc) project.
 
 ## Features
 
-- Registers a dedicated `.rio` code preview at the `extension` priority, so `.rio` files are highlighted instead of shown as plain text.
-- Colors keywords (`fun`, `ret`, `var`, `if`, `class`, …), types (`int`, `str`, `list`, `Ref[T]`, …), builtins (`sout`, `size`, …), function calls, numbers, strings, operators, `//` line comments and `/* … */` block comments.
-- Colors follow the active DSH theme automatically (light and dark), using the same `--shiki-token-*` palette as built-in code highlighting.
-- Matches the built-in code preview styling: same code font, a header with the language label (`rio`) and a copy button, line numbers, line navigation anchors.
-- Copy copies the source text without line numbers.
-- Optional custom rules via the plugin configuration.
+- Registers a document preview at `extension` priority for every configured file extension, so configured files are highlighted instead of shown as plain text.
+- Built-in presets: Rio (`.rio`), JavaScript, Python, JSON, Shell. Old `customRules` are still appended to Rio.
+- Colors follow the active DSH theme automatically (light and dark) via `--shiki-token-*`, and are fully overridable.
+- Matches the built-in code preview geometry: header with language label and copy button, line numbers, line navigation anchors.
+- **Sidebar page** to create languages, edit regex token rules and highlight styles, with a live preview. Changes apply immediately.
 
-## Custom rules
+## Usage
 
-The plugin row's configuration accepts `customRules`: an array of rules appended after the built-in ones.
+Open the right sidebar's start/guide page and choose **Syntax highlight settings** (✦). There you can:
 
-| field | meaning |
-|---|---|
-| `name` | optional label |
-| `type` | token type → color: `keyword`, `type`, `string`, `comment`, `number`, `function`, `parameter`, `operator`, `punctuation`, `constant`, `link` |
-| `pattern` | JavaScript regular-expression source |
-| `flags` | regex flags (default `g`) |
-| `scope` | informational scope label |
+- **New language** — set id, label, file extensions, comment markers, keywords/types/builtins.
+- **Token rules** — ordered JavaScript regex rules; the first match at each position wins.
+- **Highlight style** — per-token CSS colors, or a Shiki / GitHub / Monokai / Dracula palette.
+- **Live preview**, **Import / Export** (JSON), and **Reset** to built-ins.
 
-Example — highlight a project-specific annotation `@task` as a link color:
-
-```yaml
-customRules:
-  - name: task-annotation
-    type: link
-    pattern: '@task\\b'
-    flags: g
-```
-
-Rules are applied in order at each position and the first match wins. Invalid regular expressions are skipped. Custom rules are synchronized to the browser at activation; reload the page (or reactivate the plugin row) after editing them.
+Settings are saved to the browser profile and apply to open previews without a reload.
 
 ## Installation
 
@@ -47,9 +33,8 @@ In DSH's Plugins page, add the npm package:
 
 ## Limitations
 
-- Highlighting is lexical (regex-based), not a full Rio parser.
-- Only Rio (`.rio`) is added; other languages keep DSH's built-in highlighting.
-- Targets DSH `^0.2.3-alpha.3`.
+- Highlighting is lexical (regex-based), not a full parser.
+- Settings live per browser profile; use Export to carry them elsewhere.
 
 ## License
 

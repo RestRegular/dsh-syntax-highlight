@@ -1,39 +1,31 @@
-# Rio syntax highlight
+# Syntax highlight
 
-Adds syntax highlighting for the **Rio** language (`.rio`) in DSH's file browser / document preview. Rio is the language implemented by the [RCC compiler](https://github.com/rio-is-real/rcc).
+Multi-language syntax highlighting for DSH's file browser / document preview. Highlight any language — including your own — and edit the rules and colors yourself.
 
 ## What it does
 
-- Registers a dedicated `.rio` code preview at extension priority, so `.rio` files are highlighted instead of shown as plain text.
-- Colors keywords (`fun`, `ret`, `var`, `if`, `class`, …), types (`int`, `str`, `list`, `Ref[T]`, …), builtins (`sout`, `size`, …), strings, numbers, operators and comments.
-- Colors follow the active DSH theme automatically (light and dark), using the same `--shiki-token-*` palette as built-in code highlighting.
+- Registers a document preview at `extension` priority for every configured file extension, so configured files are highlighted instead of shown as plain text. The preview picks the language by file extension at render time.
+- Ships built-in presets for Rio (`.rio`), JavaScript, Python, JSON and Shell. `customRules` from the old version are still appended to Rio.
+- Colors follow the active DSH theme by default (`--shiki-token-*` variables) and work in light and dark mode. You can override any token color with a CSS value or `var(--...)`.
 - Shows line numbers and a copy button; copied text never includes line numbers.
 
-## Custom rules
+## Sidebar page
 
-The plugin row's configuration accepts `customRules` — an array of rules appended after the built-in ones. Each rule:
+Open the right sidebar's guide/start page and choose **Syntax highlight settings** (✦). The page lets you:
 
-| field | meaning |
-|---|---|
-| `name` | optional label |
-| `type` | token type → color: `keyword`, `type`, `string`, `comment`, `number`, `function`, `parameter`, `operator`, `punctuation`, `constant`, `link` |
-| `pattern` | a JavaScript regular-expression source string |
-| `flags` | regex flags (default `g`) |
-| `scope` | informational scope label |
+- **New language** — create a language with an id, label, file extensions, comment markers and token lists.
+- **Edit** — keywords, types, builtins, ordered regex rules (first match wins), and case sensitivity.
+- **Highlight style** — set the CSS color for each token type, or apply a Shiki / GitHub / Monokai / Dracula palette.
+- **Live preview** — type sample code and see the current rules and colors applied immediately.
+- **Import / Export / Reset** — move your configuration between profiles as JSON, or restore the built-in presets.
 
-Example — highlight a project-specific annotation `@task` as a link color:
+Changes save to the browser immediately and apply to open previews without a reload.
 
-```yaml
-customRules:
-  - name: task-annotation
-    type: link
-    pattern: '@task\\b'
-    flags: g
-```
+## Configuration (advanced)
 
-Rules are applied in order at each position and the first match wins. Invalid regular expressions are skipped. Because custom rules are synced to the browser at activation, reload the DSH page (or reactivate the plugin row) after editing them.
+The plugin row also accepts volatile config fields: `languages` (array of language definitions) and `customRules` (legacy). The sidebar page is the recommended editor.
 
 ## Limitations
 
-- Highlighting is lexical (regex-based), not a full Rio parser; it is designed for readable source, not compiler-grade tokenization.
-- This plugin adds only Rio. Other languages keep DSH's built-in highlighting behavior.
+- Highlighting is lexical (regex-based), not a full parser; it targets readable source, not compiler-grade tokenization.
+- Settings are stored per browser profile (localStorage); use Export to move them to another machine.

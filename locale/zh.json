@@ -1,7 +1,8 @@
 {
   "meta": {
-    "title": "Rio 语法高亮",
-    "description": "在文件浏览器中为 Rio 源文件（.rio）增加语法高亮，并支持自定义高亮规则。",
+    "title": "代码高亮",
+    "description": "文件浏览器的多语言语法高亮。可在侧边栏页面新建语言、编辑正则 token 规则与高亮样式，支持任意语言或自制语言。",
     "detail": "docs/DETAIL.md"
   }
 }
+

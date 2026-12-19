@@ -1,7 +1,8 @@
 {
   "meta": {
-    "title": "Rio syntax highlight",
-    "description": "Adds syntax highlighting for Rio source files (.rio) in the file browser and lets you define custom highlight rules.",
+    "title": "Syntax highlight",
+    "description": "Multi-language syntax highlighting for the file browser. Create languages, edit regex token rules and highlight styles from a sidebar page; supports any language or your own.",
     "detail": "docs/DETAIL.md"
   }
 }
+

@@ -2,4 +2,5 @@
     - id: dsh-syntax-highlight
       name: '@restregular/dsh-syntax-highlight'
       config:
+        languages: []
         customRules: []
