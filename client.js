@@ -247,7 +247,11 @@ window.__ModuleLoader__.load({
         ],
       },
     ]
-    function freshPresets() { return JSON.parse(JSON.stringify(PRESETS)) }
+    function freshPresets() {
+      // Normalize every preset so each has a full theme/rules shape; the editor
+      // reads draft.theme[...] directly and would crash on a bare preset.
+      return PRESETS.map(p => normalizeLanguage(p)).filter(Boolean)
+    }
 
     /* ================================================================== *
      * State store: config seed + localStorage, observed by React + renderer.
@@ -635,7 +639,7 @@ window.__ModuleLoader__.load({
           ),
           h('div', { className: 'dsh-sh-swatches' }, TOKEN_TYPES.map(type => h('div', { className: 'dsh-sh-swatch', key: type },
             h('span', { style: { width: 78, flex: 'none' } }, type),
-            h('input', { type: 'text', value: draft.theme[type] || '', placeholder: 'var(--shiki-token-keyword)',
+            h('input', { type: 'text', value: (draft.theme && draft.theme[type]) || '', placeholder: 'var(--shiki-token-keyword)',
               onChange: e => setTheme(type, e.target.value) })
           )))
         ),
