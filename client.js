@@ -586,12 +586,26 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /** Raw text shown in array-backed inputs. Kept verbatim so mid-typing
+     *  states (trailing spaces, separators, half-typed delimiters) are not
+     *  eaten by re-normalizing the draft on every keystroke. */
+    function rawText(lang) {
+      return {
+        extensions: (lang.extensions || []).join(', '),
+        keywords: (lang.keywords || []).join(' '),
+        types: (lang.types || []).join(' '),
+        builtins: (lang.builtins || []).join(' '),
+        blockComment: (lang.blockComment || []).join(' '),
+      }
+    }
+
     function SettingsPage(props) {
       useLocaleTick()
       const t = translate
       const langs = useLanguages()
       const [selectedId, setSelectedId] = useState(() => langs[0] ? langs[0].id : '')
-      const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(langs.find(l => l.id === selectedId) || blankLanguage())))
+      const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(langs[0] || blankLanguage())))
+      const [rawMap, setRawMap] = useState(() => rawText(langs[0] || blankLanguage()))
       const [tab, setTab] = useState('language')
       const [msg, setMsg] = useState('')
       const [err, setErr] = useState('')
@@ -601,15 +615,23 @@ window.__ModuleLoader__.load({
 
       const selected = langs.find(l => l.id === selectedId)
       const dirty = selected ? JSON.stringify(draft) !== JSON.stringify(selected) : true
+
+      // Replace the whole draft and resync the raw input texts from it.
+      function loadLang(lang) {
+        const d = JSON.parse(JSON.stringify(lang))
+        setDraft(d)
+        setRawMap(rawText(d))
+      }
+
       useEffect(() => {
         if (selected && selectedId === draft.id) return
         const next = langs[0]
-        if (next) { setSelectedId(next.id); setDraft(JSON.parse(JSON.stringify(next))) }
+        if (next) { setSelectedId(next.id); loadLang(next) }
       }, [langs])
 
       const select = (lang) => {
         setSelectedId(lang.id)
-        setDraft(JSON.parse(JSON.stringify(lang)))
+        loadLang(lang)
         setSample(sampleFor(lang))
         setMsg(''); setErr('')
       }
@@ -618,13 +640,13 @@ window.__ModuleLoader__.load({
         while (langs.some(l => l.id === id)) { n++; id = 'language' + n }
         const fresh = blankLanguage(id)
         fresh.label = t('newLang')
-        setSelectedId(id); setDraft(fresh); setSample(sampleFor(fresh)); setTab('language'); setMsg(''); setErr('')
+        setSelectedId(id); loadLang(fresh); setSample(sampleFor(fresh)); setTab('language'); setMsg(''); setErr('')
       }
       const duplicate = () => {
         let n = 1, id = draft.id + '-copy' + n
         while (langs.some(l => l.id === id)) { n++; id = draft.id + '-copy' + n }
         const copy = JSON.parse(JSON.stringify(draft)); copy.id = id; copy.label = copy.label + t('copySuffix')
-        setSelectedId(id); setDraft(copy); setMsg(''); setErr('')
+        setSelectedId(id); loadLang(copy); setMsg(''); setErr('')
       }
       const save = () => {
         const normalized = normalizeLanguage(draft)
@@ -632,7 +654,7 @@ window.__ModuleLoader__.load({
         if (normalized.extensions.length === 0) { setErr(t('errNeedExt')); return }
         const next = langs.filter(l => l.id !== normalized.id).concat([normalized])
         languages = next
-        setSelectedId(normalized.id); setDraft(JSON.parse(JSON.stringify(normalized)))
+        setSelectedId(normalized.id); loadLang(normalized)
         persist(); setMsg(t('msgSaved')); setErr('')
       }
       const remove = () => {
@@ -640,12 +662,23 @@ window.__ModuleLoader__.load({
         const next = langs.filter(l => l.id !== selected.id)
         languages = next
         persist()
-        if (next[0]) { setSelectedId(next[0].id); setDraft(JSON.parse(JSON.stringify(next[0]))); setSample(sampleFor(next[0])) }
-        else { setSelectedId(''); setDraft(blankLanguage()); setSample('') }
+        if (next[0]) { setSelectedId(next[0].id); loadLang(next[0]); setSample(sampleFor(next[0])) }
+        else { setSelectedId(''); loadLang(blankLanguage()); setSample('') }
         setMsg(t('msgRemoved')); setErr('')
       }
       const setField = (key, value) => setDraft(d => ({ ...d, [key]: value }))
-      const setWordList = (key, value) => setDraft(d => ({ ...d, [key]: value.split(/[\s,]+/).filter(Boolean) }))
+      // Keep the raw text verbatim; mirror a normalized copy into the draft.
+      const setRaw = (key, text) => {
+        setRawMap(m => ({ ...m, [key]: text }))
+        if (key === 'extensions') {
+          setDraft(d => ({ ...d, extensions: text.split(/[\s,]+/).filter(Boolean).map(x => x.replace(/^\./, '').toLowerCase()) }))
+        } else if (key === 'blockComment') {
+          const parts = text.split(/\s+/).filter(Boolean)
+          setDraft(d => ({ ...d, blockComment: parts.length >= 2 ? [parts[0], parts[1]] : undefined }))
+        } else {
+          setDraft(d => ({ ...d, [key]: text.split(/[\s,]+/).filter(Boolean) }))
+        }
+      }
       const setTheme = (type, value) => setDraft(d => ({ ...d, theme: { ...(d.theme || {}), [type]: value } }))
       const applyPresetTheme = (name) => {
         const base = BUILTIN_THEMES[name]
@@ -760,8 +793,8 @@ window.__ModuleLoader__.load({
               onChange: e => setField('label', e.target.value) })),
           h('div', { className: 'dsh-sh-field', style: { marginTop: 8 } },
             h('label', null, t('extensions')),
-            h('input', { className: 'dsh-sh-input', value: draft.extensions.join(', '), placeholder: t('extensionsPh'),
-              onChange: e => setField('extensions', e.target.value.split(/[\s,]+/).filter(Boolean).map(x => x.replace(/^\./, '').toLowerCase())) })),
+            h('input', { className: 'dsh-sh-input', value: rawMap.extensions, placeholder: t('extensionsPh'),
+              onChange: e => setRaw('extensions', e.target.value) })),
           h('div', { className: 'dsh-sh-grid', style: { marginTop: 8 } },
             h('div', { className: 'dsh-sh-field' },
               h('label', null, t('lineComment')),
@@ -769,8 +802,8 @@ window.__ModuleLoader__.load({
                 onChange: e => setField('lineComment', e.target.value) })),
             h('div', { className: 'dsh-sh-field' },
               h('label', null, t('blockComment')),
-              h('input', { className: 'dsh-sh-input', value: (draft.blockComment || []).join(' '), placeholder: '/* */',
-                onChange: e => { const parts = e.target.value.split(/\s+/).filter(Boolean); setField('blockComment', parts.length >= 2 ? [parts[0], parts[1]] : undefined) } }))
+              h('input', { className: 'dsh-sh-input', value: rawMap.blockComment, placeholder: '/* */',
+                onChange: e => setRaw('blockComment', e.target.value) }))
           ),
           h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11 } },
             h('input', { type: 'checkbox', checked: draft.caseInsensitive,
@@ -790,16 +823,16 @@ window.__ModuleLoader__.load({
             h('h3', null, t('kwTypesBuiltins')),
             h('div', { className: 'dsh-sh-field' },
               h('label', null, t('keywords')),
-              h('textarea', { className: 'dsh-sh-textarea', value: draft.keywords.join(' '),
-                onChange: e => setWordList('keywords', e.target.value) })),
+              h('textarea', { className: 'dsh-sh-textarea', value: rawMap.keywords,
+                onChange: e => setRaw('keywords', e.target.value) })),
             h('div', { className: 'dsh-sh-field', style: { marginTop: 6 } },
               h('label', null, t('types')),
-              h('textarea', { className: 'dsh-sh-textarea', value: draft.types.join(' '),
-                onChange: e => setWordList('types', e.target.value) })),
+              h('textarea', { className: 'dsh-sh-textarea', value: rawMap.types,
+                onChange: e => setRaw('types', e.target.value) })),
             h('div', { className: 'dsh-sh-field', style: { marginTop: 6 } },
               h('label', null, t('builtins')),
-              h('textarea', { className: 'dsh-sh-textarea', value: draft.builtins.join(' '),
-                onChange: e => setWordList('builtins', e.target.value) }))
+              h('textarea', { className: 'dsh-sh-textarea', value: rawMap.builtins,
+                onChange: e => setRaw('builtins', e.target.value) }))
           ),
           h('div', { className: 'dsh-sh-card' },
             h('div', { className: 'dsh-sh-row' },
