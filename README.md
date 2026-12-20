@@ -11,13 +11,14 @@ Rio presets come from the [RCC compiler](https://github.com/rio-is-real/rcc) pro
 - Colors follow the active DSH theme automatically (light and dark) via `--shiki-token-*`, and are fully overridable.
 - Matches the built-in code preview geometry: header with language label and copy button, line numbers, line navigation anchors.
 - **Sidebar page** with four tabs — **Language / Tokens & rules / Style / Preview** — to create languages, edit regex rules and highlight styles, with a live preview. Changes apply immediately.
+- **Regex-driven comments** — define comment delimiters (`open`/`close`) as JavaScript regex sources, including anchored or multi-character markers. Set `innerRules` to keep tokenizing inside a comment (e.g. `@param` in doc blocks). Regex rules override the simple fixed `lineComment`/`blockComment` markers.
 - **Bundled skill** `dsh-add-code-highlight` teaches an Agent how to add a language through configuration.
 
 ## Usage
 
 Click the **Syntax highlight** entry (highlighter-pen icon) in the **left sidebar** to open the settings page in the main area. A language list sits on the left; four tabs across the top:
 
-- **Language** — id, label, file extensions, comment markers, case sensitivity.
+- **Language** — id, label, file extensions, fixed comment markers, case sensitivity, and regex comment rules (`open` / `close` / flags / inner rules).
 - **Tokens & rules** — keywords/types/builtins and ordered JavaScript regex rules (first match at each position wins).
 - **Style** — per-token CSS colors, or a Shiki / GitHub / Monokai / Dracula palette.
 - **Preview** — type sample code and see the current rules and colors.

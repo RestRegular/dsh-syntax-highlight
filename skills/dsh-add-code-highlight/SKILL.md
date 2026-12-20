@@ -28,6 +28,13 @@ This skill makes the Agent add syntax highlighting for a language by editing the
   caseInsensitive: false     # keywords/rules case-insensitive
   lineComment: '//'          # line comment marker ('' falls back to '//')
   blockComment: ['/*', '*/'] # optional [open, close]
+  commentRules:              # optional regex-driven comments; OVERRIDE lineComment/blockComment
+    - name: block            # open/close are JavaScript regex sources
+      type: comment          # token type used to color the comment
+      open: '/\\*'           # opening delimiter regex (required)
+      close: '\\*/'          # closing delimiter regex; empty = line comment
+      flags: g               # regex flags; g added automatically
+      innerRules: false      # keep applying token rules inside the comment
   keywords: [fun, var, if]   # word-boundary matched
   types: [int, str]          # word-boundary matched, type color
   builtins: [print, len]     # highlighted when followed by '('
@@ -42,6 +49,26 @@ This skill makes the Agent add syntax highlighting for a language by editing the
 ```
 
 `type` is one of: `keyword`, `type`, `builtin`, `string`, `comment`, `number`, `function`, `operator`, `punctuation`, `constant`, `link`, `parameter`, `property`, `plain`. In `theme`, any omitted token falls back to the built-in `--shiki-token-*` palette (auto light/dark).
+
+### Comments: fixed markers vs regex rules
+
+`lineComment` / `blockComment` are simple fixed-string markers — fast, but they cannot express a regex delimiter, an anchored `^=begin`, or a multi-char `--[[ ... ]]`. When `commentRules` is non-empty it **replaces both fixed markers entirely**. Each entry has:
+
+- `open` — opening delimiter as a JavaScript regex source (required).
+- `close` — closing delimiter regex source; empty means the comment runs to end of line (a line comment).
+- `flags` — regex flags; `g` is added automatically. Add `m` for `^`/`$` anchors that span lines.
+- `type` — token type used to color the comment (defaults to `comment`).
+- `innerRules` — when `true`, token rules keep applying inside the comment (e.g. highlight `@param` / `TODO` in a doc block); when `false` the whole comment is one color.
+
+Example — Ruby `=begin/=end` plus Lua-style `--[[ ]]`:
+
+```yaml
+commentRules:
+  - { name: block, type: comment, open: '^=begin', close: '^=end', flags: m, innerRules: true }
+  - { name: luablock, type: comment, open: '--\\[\\[', close: '\\]\\]' }
+```
+
+Escape backslashes for YAML (single quotes are safest, as above). Order matters: the first `open` matching at a cursor wins.
 
 ## Procedure
 

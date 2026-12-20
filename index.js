@@ -42,6 +42,15 @@ const RULE_FIELDS = {
   flags: { type: 'string', meta: { description: 'Regular-expression flags; defaults to g.' } },
 }
 
+const COMMENT_RULE_FIELDS = {
+  name: { type: 'string', meta: { description: 'Optional label for this comment rule.' } },
+  type: { type: 'string', meta: { description: 'Token type to color (defaults to comment).' } },
+  open: { type: 'string', meta: { description: 'Opening delimiter as a JavaScript regex source (required).' } },
+  close: { type: 'string', meta: { description: 'Closing delimiter regex source; empty means line comment.' } },
+  flags: { type: 'string', meta: { description: 'Regular-expression flags; g added automatically.' } },
+  innerRules: { type: 'boolean', meta: { description: 'Keep applying token rules inside the comment.' } },
+}
+
 const THEME_FIELDS = Object.fromEntries(TOKEN_TYPES.map(type => [type, {
   type: 'string',
   meta: { description: 'CSS color for ' + type + ' tokens (a value or var(--...)).' },
@@ -54,6 +63,7 @@ const LANGUAGE_FIELDS = {
   caseInsensitive: { type: 'boolean', meta: { description: 'Case-insensitive token matching.' } },
   lineComment: { type: 'string', meta: { description: 'Line comment marker, e.g. //, #, --.' } },
   blockComment: { type: 'array', inner: { type: 'string' }, meta: { description: 'Block comment [open, close], e.g. ["/*", "*/"].' } },
+  commentRules: { type: 'array', inner: { type: 'object', dict: COMMENT_RULE_FIELDS }, meta: { description: 'Regex-driven comment delimiters; override lineComment/blockComment. Supports open/close regexes and innerRules.' } },
   keywords: { type: 'array', inner: { type: 'string' }, meta: { description: 'Keyword words.' } },
   types: { type: 'array', inner: { type: 'string' }, meta: { description: 'Type words.' } },
   builtins: { type: 'array', inner: { type: 'string' }, meta: { description: 'Builtin function names (highlighted when called).' } },
@@ -102,6 +112,21 @@ function normalizeRule(raw) {
   return { name: str(raw.name), type: TOKEN_TYPES.includes(raw.type) ? raw.type : 'keyword', pattern, flags }
 }
 
+function normalizeCommentRule(raw) {
+  if (!isObject(raw)) return undefined
+  const open = str(raw.open)
+  if (open === '') return undefined
+  let flags = str(raw.flags)
+  if (!flags.includes('g')) flags += 'g'
+  try { new RegExp(open, flags) } catch { return undefined }
+  const close = str(raw.close)
+  if (close !== '') { try { new RegExp(close, flags) } catch { return undefined } }
+  return {
+    name: str(raw.name), type: TOKEN_TYPES.includes(raw.type) ? raw.type : 'comment',
+    open, close, flags, innerRules: raw.innerRules === true,
+  }
+}
+
 function normalizeLanguage(raw) {
   if (!isObject(raw)) return undefined
   const id = str(raw.id).trim()
@@ -118,6 +143,7 @@ function normalizeLanguage(raw) {
   return {
     id, label, extensions, caseInsensitive: raw.caseInsensitive === true, lineComment, blockComment: bc,
     keywords: strList(raw.keywords), types: strList(raw.types), builtins: strList(raw.builtins),
+    commentRules: (Array.isArray(raw.commentRules) ? raw.commentRules : []).map(normalizeCommentRule).filter(Boolean),
     rules: (Array.isArray(raw.rules) ? raw.rules : []).map(normalizeRule).filter(Boolean),
     theme,
   }

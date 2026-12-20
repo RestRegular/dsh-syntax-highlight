@@ -6,11 +6,19 @@
  * A "language" is a JSON object:
  *   { id, label, extensions:[...], caseInsensitive:bool,
  *     lineComment, blockComment:[open,close],
+ *     commentRules:[{ name, type, open, close, flags, innerRules }],
  *     keywords:[], types:[], builtins:[],
  *     rules:[{ name, type, pattern, flags }],
  *     theme:{ keyword, type, string, comment, number, function, operator, punctuation } }
  * Rules are ordered; the first matching rule at a cursor wins. `type` maps to
  * a theme color (a CSS value or a var(--...)).
+ *
+ * Comments come in two flavours: the legacy fixed-string `lineComment` /
+ * `blockComment` markers, and the richer `commentRules` where `open` and
+ * `close` are JavaScript regex sources (so nested/anchored/multi-char
+ * delimiters work). `commentRules` take priority over the legacy markers.
+ * A rule with no `close` behaves as a line comment. `innerRules: true` keeps
+ * applying the token rules inside the comment (e.g. @param / TODO).
  */
 
 export const TOKEN_TYPES = [
@@ -73,6 +81,28 @@ export function normalizeRule(raw) {
   }
 }
 
+/** Normalize one regex-driven comment rule. `open` is required; `close` optional. */
+export function normalizeCommentRule(raw) {
+  if (!isObject(raw)) return undefined
+  const open = str(raw.open)
+  if (open === '') return undefined
+  let flags = str(raw.flags)
+  if (!flags.includes('g')) flags += 'g'
+  try { new RegExp(open, flags) } catch { return undefined }
+  const close = str(raw.close)
+  if (close !== '') {
+    try { new RegExp(close, flags) } catch { return undefined }
+  }
+  return {
+    name: str(raw.name),
+    type: TOKEN_TYPES.includes(raw.type) ? raw.type : 'comment',
+    open,
+    close,
+    flags,
+    innerRules: raw.innerRules === true,
+  }
+}
+
 /** Normalize a theme map, falling back to the shiki palette per token. */
 export function normalizeTheme(raw) {
   const base = BUILTIN_THEMES.shiki
@@ -108,6 +138,7 @@ export function normalizeLanguage(raw) {
     keywords: strList(raw.keywords),
     types: strList(raw.types),
     builtins: strList(raw.builtins),
+    commentRules: (Array.isArray(raw.commentRules) ? raw.commentRules : []).map(normalizeCommentRule).filter(Boolean),
     rules,
     theme: normalizeTheme(raw.theme),
   }
@@ -166,37 +197,132 @@ function matchAt(rule, text, index) {
 
 function commentColor(language) { return language.theme.comment }
 
-function tokenizeLine(line, language, compiled, state) {
+/** Compile comment rules. Custom regex rules fully replace the legacy markers. */
+export function compileCommentRules(language) {
+  const flags = language.caseInsensitive ? 'gi' : 'g'
+  const custom = language.commentRules || []
+  if (custom.length > 0) {
+    const out = []
+    for (const rule of custom) {
+      try {
+        out.push({
+          open: new RegExp(rule.open, flags),
+          close: rule.close ? new RegExp(rule.close, flags) : null,
+          type: rule.type,
+          innerRules: rule.innerRules === true,
+        })
+      } catch { /* skip invalid */ }
+    }
+    return out
+  }
+  const out = []
+  if (language.blockComment) {
+    try {
+      out.push({
+        open: new RegExp(escapeRegExp(language.blockComment[0]), flags),
+        close: new RegExp(escapeRegExp(language.blockComment[1]), flags),
+        type: 'comment', innerRules: false,
+      })
+    } catch { /* skip */ }
+  }
+  if (language.lineComment) {
+    try {
+      out.push({
+        open: new RegExp(escapeRegExp(language.lineComment), flags),
+        close: null, type: 'comment', innerRules: false,
+      })
+    } catch { /* skip */ }
+  }
+  return out
+}
+
+function findAt(regex, text, index) {
+  regex.lastIndex = index
+  const m = regex.exec(text)
+  return m && m.index === index && m[0].length > 0 ? m : null
+}
+
+/** Find a delimiter anywhere at or after `index` (used for closing markers). */
+function searchFrom(regex, text, index) {
+  regex.lastIndex = index
+  const m = regex.exec(text)
+  return m && m[0].length > 0 ? m : null
+}
+
+/** Color a comment span, optionally running token rules inside it. */
+function emitComment(runs, text, rule, language, compiled) {
+  const base = language.theme[rule.type] || language.theme.comment
+  if (!rule.innerRules || compiled.length === 0) {
+    runs.push({ text, color: base })
+    return
+  }
+  let cursor = 0
+  while (cursor < text.length) {
+    let best = null, bestType = null
+    for (const r of compiled) {
+      const tok = matchAt(r, text, cursor)
+      if (tok !== null) { best = tok; bestType = r.type; break }
+    }
+    if (best === null) {
+      let end = cursor + 1
+      while (end < text.length) {
+        let hit = false
+        for (const r of compiled) { if (matchAt(r, text, end) !== null) { hit = true; break } }
+        if (hit) break
+        end += 1
+      }
+      runs.push({ text: text.slice(cursor, end), color: base })
+      cursor = end
+    } else {
+      runs.push({ text: best, color: language.theme[bestType] || base })
+      cursor += best.length
+    }
+  }
+}
+
+function tokenizeLine(line, language, compiled, comments, state) {
   const runs = []
   let cursor = 0
-  const bc = language.blockComment
   while (cursor < line.length) {
-    if (state.inBlock && bc) {
-      const end = line.indexOf(bc[1], cursor)
-      if (end < 0) {
-        runs.push({ text: line.slice(cursor), color: commentColor(language) })
+    if (state.inComment !== undefined) {
+      const rule = comments[state.inComment]
+      if (rule) {
+        const close = rule.close ? searchFrom(rule.close, line, cursor) : null
+        if (close) {
+          const end = close.index + close[0].length
+          emitComment(runs, line.slice(cursor, end), rule, language, compiled)
+          cursor = end
+          state.inComment = undefined
+          continue
+        }
+        emitComment(runs, line.slice(cursor), rule, language, compiled)
         cursor = line.length
         break
       }
-      runs.push({ text: line.slice(cursor, end + bc[1].length), color: commentColor(language) })
-      state.inBlock = false
-      cursor = end + bc[1].length
-      continue
+      state.inComment = undefined
     }
-    if (bc && line.startsWith(bc[0], cursor)) {
-      const end = line.indexOf(bc[1], cursor + bc[0].length)
-      if (end < 0) {
-        runs.push({ text: line.slice(cursor), color: commentColor(language) })
-        state.inBlock = true
+    let hitIndex = -1, openMatch = null
+    for (let i = 0; i < comments.length; i += 1) {
+      const m = findAt(comments[i].open, line, cursor)
+      if (m) { hitIndex = i; openMatch = m; break }
+    }
+    if (hitIndex >= 0) {
+      const rule = comments[hitIndex]
+      const afterOpen = openMatch.index + openMatch[0].length
+      if (rule.close) {
+        const close = searchFrom(rule.close, line, afterOpen)
+        if (close) {
+          const end = close.index + close[0].length
+          emitComment(runs, line.slice(cursor, end), rule, language, compiled)
+          cursor = end
+          continue
+        }
+        emitComment(runs, line.slice(cursor), rule, language, compiled)
+        state.inComment = hitIndex
         cursor = line.length
         break
       }
-      runs.push({ text: line.slice(cursor, end + bc[1].length), color: commentColor(language) })
-      cursor = end + bc[1].length
-      continue
-    }
-    if (language.lineComment && line.startsWith(language.lineComment, cursor)) {
-      runs.push({ text: line.slice(cursor), color: commentColor(language) })
+      emitComment(runs, line.slice(cursor), rule, language, compiled)
       cursor = line.length
       break
     }
@@ -209,8 +335,7 @@ function tokenizeLine(line, language, compiled, state) {
       let end = cursor + 1
       while (end < line.length) {
         let hit = false
-        if (bc && line.startsWith(bc[0], end)) hit = true
-        if (!hit && language.lineComment && line.startsWith(language.lineComment, end)) hit = true
+        if (!hit) for (const c of comments) { if (findAt(c.open, line, end)) { hit = true; break } }
         if (!hit) for (const rule of compiled) { if (matchAt(rule, line, end) !== null) { hit = true; break } }
         if (hit) break
         end += 1
@@ -228,8 +353,9 @@ function tokenizeLine(line, language, compiled, state) {
 /** Tokenize source text into lines of { text, color } runs. */
 export function tokenize(code, language) {
   const compiled = compileLanguage(language)
+  const comments = compileCommentRules(language)
   const lines = String(code).split('\n').map(line => line.replace(/\r$/, ''))
   if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
-  const state = { inBlock: false }
-  return lines.map(line => tokenizeLine(line, language, compiled, state))
+  const state = { inComment: undefined }
+  return lines.map(line => tokenizeLine(line, language, compiled, comments, state))
 }
